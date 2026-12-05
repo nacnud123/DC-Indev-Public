@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    
+    <AssemblyName>DCI_server</AssemblyName>
+    <RootNamespace>DCI.Server</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../DCI.Common/DCI.Common.csproj" />
+  </ItemGroup>
+  
+  <ItemGroup>
+    <Compile Include="../UI/ImGuiController.cs" Link="Linked/ImGuiController.cs" />
+    <Compile Include="../UI/UIHelper.cs" Link="Linked/UIHelper.cs" />
+    <Compile Include="../Rendering/GlContext.cs" Link="Linked/GlContext.cs" />
+  </ItemGroup>
+  
+  <ItemGroup>
+    <Content Include="../Resources/Structures/**/*" Link="Resources/Structures/%(RecursiveDir)%(Filename)%(Extension)">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="ImGui.NET" Version="1.91.6.1" />
+    <PackageReference Include="Silk.NET.OpenGL" Version="2.22.0" />
+    <PackageReference Include="Silk.NET.Windowing" Version="2.22.0" />
+    <PackageReference Include="Silk.NET.Input" Version="2.22.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="DCI" />
+    <Using Include="System.Numerics" />
+  </ItemGroup>
+
+</Project>

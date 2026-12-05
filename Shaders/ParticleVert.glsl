@@ -5,11 +5,16 @@ layout(location = 1) in vec2 aUV;
 
 layout(location = 2) in mat4 instanceModel;
 layout(location = 6) in vec4 instanceUV;
+layout(location = 7) in vec3 instanceTint;
 
 uniform mat4 view;
 uniform mat4 projection;
+uniform float fogStart;
+uniform float fogEnd;
 
+out float vFog;
 out vec2 texCoord;
+out vec3 tint;
 
 void main() {
     vec3 cameraRight = vec3(view[0][0], view[1][0], view[2][0]);
@@ -24,12 +29,10 @@ void main() {
 
     gl_Position = projection * view * vec4(vertexPos, 1.0);
     texCoord = instanceUV.xy + (aUV * instanceUV.zw);
+    tint = instanceTint;
+
+    // fragment.glsl's fog: distance from the camera, 0 before fogStart, 1 at fogEnd
+    float dist = length((view * vec4(vertexPos, 1.0)).xyz);
+    vFog = clamp((dist - fogStart) / max(fogEnd - fogStart, 0.0001), 0.0, 1.0);
 }
 
-/*
-// cubes
-void main_cube() {
-    gl_Position = projection * view * instanceModel * vec4(aPos, 1.0);
-    texCoord = instanceUV.xy + (aUV * instanceUV.zw);
-}
-*/

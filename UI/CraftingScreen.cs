@@ -1,82 +1,76 @@
-// Workbench crafting screen, 3x3 craft grid + player inventory | DA | 2/26/26
-
 using System.Numerics;
 using ImGuiNET;
-using VoxelEngine.Core;
-using VoxelEngine.GameEntity;
-using VoxelEngine.Items;
-using VoxelEngine.Rendering;
-using VoxelEngine.Terrain;
-using VoxelEngine.Terrain.Blocks;
+using DCI.Core;
+using DCI.GameEntity;
+using DCI.Items;
+using DCI.Net;
+using DCI.Rendering;
+using DCI.Terrain;
+using DCI.Terrain.Blocks;
 
-namespace VoxelEngine.UI;
+namespace DCI.UI;
 
-/// <summary>
-/// Crafting-table (workbench) UI: a 3x3 crafting grid (larger than the 2x2 grid built
-/// into <see cref="InventoryScreen"/>) plus the shared player inventory/hotbar. Recipe
-/// matching/result computation lives in <see cref="CraftingGrid"/>, which is re-queried
-/// whenever a grid slot changes.
-/// </summary>
-public class CraftingScreen : InventoryScreenBase
+/// <summary>Workbench UI: a 3x3 crafting grid plus the inventory and hotbar, matched by CraftingGrid.</summary>
+public class CraftingScreen : InventoryScreenBase, IGameScreen
 {
     private const int CRAFT_COLS = 3;
     private const int CRAFT_ROWS = 3;
-    // Properties (not cached static readonly fields) so these track UIHelper.UI_SCALE live
-    // if the player changes UI scaling in the options menu mid-session.
-    private static float CRAFT_GAP => 8f * UIHelper.UI_SCALE;
-    private static float ARROW_W => 24f * UIHelper.UI_SCALE;
-    private static float CRAFT_AREA_W => CRAFT_COLS * SLOT_SIZE + CRAFT_GAP + ARROW_W + CRAFT_GAP + SLOT_SIZE;
-
-    private static float INV_W => COLS * SLOT_SIZE;
-    private static float PANEL_W => INV_W + PADDING * 2;
-    private static float CRAFT_BLOCK_H => CRAFT_ROWS * SLOT_SIZE;
-    private static float INV_BLOCK_H => (MAIN_ROWS + 1) * SLOT_SIZE + SECTION_GAP;
-    private static float PANEL_H => CRAFT_BLOCK_H + SECTION_GAP + INV_BLOCK_H + PADDING * 2;
 
     private CraftingGrid mCraftGrid = new CraftingGrid(CRAFT_COLS, CRAFT_ROWS);
 
-    public CraftingScreen(BlockIconRenderer iconRenderer, Texture itemTexture)
-        : base(iconRenderer, itemTexture)
+    protected override WindowKind Kind => WindowKind.Workbench;
+
+    /// <summary>Slot 0 is the result, 1 to 9 the grid (see WindowLayout)</summary>
+    protected override ItemStack? LocalContainerSlot(int index) =>
+        index == 0 ? mCraftGrid.Result : mCraftGrid.GetSlot(index - 1);
+
+    protected override void SetLocalContainerSlot(int index, ItemStack? stack) => mCraftGrid.SetSlot(index - 1, stack);
+
+    protected override void ClickLocalContainerSlot(int index, bool rightClick)
+    {
+        if (rightClick)
+        {
+            HandleCraftRightClick(index - 1);
+        }
+        else
+        {
+            HandleCraftLeftClick(index - 1);
+        }
+    }
+
+    public CraftingScreen(Game game, BlockIconRenderer iconRenderer, Texture itemTexture)
+        : base(game, iconRenderer, itemTexture)
     {
     }
 
     public void OnClose()
     {
-        var inv = Game.Instance.PlayerInventory;
+        if (CloseScreen())
+            return;
 
-        if (inv != null)
+        if (mGame.PlayerInventory is { } inv)
+        {
             mCraftGrid.ReturnItemsTo(inv);
-
-        ReturnCursorToInventory();
+        }
     }
 
     public void Render()
     {
-        var inv = Game.Instance.PlayerInventory;
+        var inv = mGame.PlayerInventory;
 
         if (inv == null)
             return;
 
         var io = ImGui.GetIO();
         var drawList = ImGui.GetBackgroundDrawList();
-        var displaySize = io.DisplaySize;
 
-        float panelX = (displaySize.X - PANEL_W) / 2f;
-        float panelY = (displaySize.Y - PANEL_H) / 2f;
-        float contentX = panelX + PADDING;
-
-        float craftAreaOffsetX = (INV_W - CRAFT_AREA_W) / 2f;
-        float craftX = contentX + craftAreaOffsetX;
-        float craftY = panelY + PADDING;
-        float arrowX = craftX + CRAFT_COLS * SLOT_SIZE + CRAFT_GAP;
-        float arrowY = craftY + (CRAFT_ROWS * SLOT_SIZE - SLOT_SIZE) / 2f;
-        float resultX = arrowX + ARROW_W + CRAFT_GAP;
-        float resultY = arrowY;
-        float invY = craftY + CRAFT_BLOCK_H + SECTION_GAP;
-        float hotbarY = invY + MAIN_ROWS * SLOT_SIZE + SECTION_GAP;
-
-        drawList.AddRectFilled(new Vector2(panelX, panelY), new Vector2(panelX + PANEL_W, panelY + PANEL_H), ColorBg,
-            6f);
+        var o = GuiTextures.Centered(176, 166);
+        GuiTextures.Draw(drawList, GuiTextures.Crafting, 0, 0, 176, 166, o.X, o.Y);
+        float contentX = Tx(o, 7);
+        float craftX = Tx(o, 29), craftY = Ty(o, 16);
+        // The big result slot starts at 119, 30; an 18 texel box here centres the item in it
+        float resultX = Tx(o, 123), resultY = Ty(o, 34);
+        float invY = Ty(o, 83), hotbarY = Ty(o, 141);
 
         for (int row = 0; row < CRAFT_ROWS; row++)
         {
@@ -86,7 +80,6 @@ public class CraftingScreen : InventoryScreenBase
             }
         }
 
-        drawList.AddText(new Vector2(arrowX, arrowY + (SLOT_SIZE - ImGui.GetTextLineHeight()) / 2f), ColorWhite, "=>");
         DrawResultSlot(drawList, resultX, resultY);
 
         DrawPlayerInventory(drawList, inv, contentX, invY, hotbarY);
@@ -96,50 +89,44 @@ public class CraftingScreen : InventoryScreenBase
         int hoveredSlot = GetInvSlotAtMouse(mousePos, contentX, invY, hotbarY);
         if (hoveredSlot >= 0)
         {
-            var stack = inv.GetSlot(hoveredSlot);
+            var stack = InventorySlot(inv, hoveredSlot);
             if (stack.HasValue)
-                DrawTooltip(drawList, mousePos, GetName(stack.Value));
-
-            if (ImGui.IsMouseClicked(ImGuiMouseButton.Left))
-                HandleInvSlotLeft(inv, hoveredSlot);
-
-            if (ImGui.IsMouseClicked(ImGuiMouseButton.Right))
-                HandleInvSlotRight(inv, hoveredSlot);
+            {
+                DrawTooltip(drawList, mousePos, stack.Value);
+            }
         }
+
 
         int hoveredCraft = GetCraftSlotAtMouse(mousePos, craftX, craftY);
         if (hoveredCraft >= 0)
         {
-            var stack = mCraftGrid.GetSlot(hoveredCraft);
+            var stack = ContainerSlot(hoveredCraft + 1);
             if (stack.HasValue)
-                DrawTooltip(drawList, mousePos, GetName(stack.Value));
-
-            if (ImGui.IsMouseClicked(ImGuiMouseButton.Left))
-                HandleCraftLeftClick(hoveredCraft);
-
-            if (ImGui.IsMouseClicked(ImGuiMouseButton.Right))
-                HandleCraftRightClick(hoveredCraft);
+            {
+                DrawTooltip(drawList, mousePos, stack.Value);
+            }
         }
+
+        ProcessSlotMouse(inv, hoveredCraft >= 0 ? hoveredCraft + 1 : InventoryToComposite(hoveredSlot));
 
         bool mouseOverResult = mousePos.X >= resultX && mousePos.X < resultX + SLOT_SIZE &&
                                mousePos.Y >= resultY && mousePos.Y < resultY + SLOT_SIZE;
 
-        if (mouseOverResult && ImGui.IsMouseClicked(ImGuiMouseButton.Left))
+        if (mouseOverResult && ImGui.IsMouseClicked(ImGuiMouseButton.Left) && !SendContainerClick(0, false))
+        {
             HandleResultClick();
+        }
 
         DrawCursorStack(drawList, mousePos);
     }
 
-    private void DrawCraftSlot(ImDrawListPtr drawList, int index, float sx, float sy)
-    {
-        var stack = mCraftGrid.GetSlot(index);
-        DrawSlot(drawList, stack, sx, sy);
-    }
+    private void DrawCraftSlot(ImDrawListPtr drawList, int index, float sx, float sy) =>
+        DrawSlot(drawList, ContainerSlot(index + 1), sx, sy, composite: index + 1);
 
     private void DrawResultSlot(ImDrawListPtr drawList, float sx, float sy)
     {
-        bool hasResult = mCraftGrid.Result.HasValue;
-        DrawSlot(drawList, mCraftGrid.Result, sx, sy, isSelected: hasResult);
+        var result = ContainerSlot(0);
+        DrawSlot(drawList, result, sx, sy, isSelected: result.HasValue);
     }
 
     private int GetCraftSlotAtMouse(Vector2 mousePos, float craftX, float craftY)
@@ -229,6 +216,12 @@ public class CraftingScreen : InventoryScreenBase
 
     private void HandleResultClick()
     {
+        if (IsShiftHeld)
+        {
+            ShiftCraftAll(mCraftGrid);
+            return;
+        }
+
         var result = mCraftGrid.TakeResult();
 
         if (result == null)
@@ -243,14 +236,21 @@ public class CraftingScreen : InventoryScreenBase
         var cursor = mCursorStack.Value;
         if (cursor == result.Value)
         {
+            // TakeResult already consumed the ingredients, so overflow must be given/dropped, not discarded
             int space = GetMaxStackSize(cursor) - cursor.Count;
-            
-            if (space >= result.Value.Count)
-                mCursorStack = cursor.WithCount(cursor.Count + result.Value.Count);
+            int merged = Math.Min(space, result.Value.Count);
+
+            if (merged > 0)
+                mCursorStack = cursor.WithCount(cursor.Count + merged);
+
+            if (merged < result.Value.Count)
+            {
+                GiveOrDrop(result.Value.WithCount(result.Value.Count - merged));
+            }
         }
         else
         {
-            Game.Instance.PlayerInventory?.TryAdd(result.Value);
+            GiveOrDrop(result.Value);
         }
     }
 }

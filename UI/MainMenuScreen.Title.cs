@@ -1,17 +1,21 @@
 using ImGuiNET;
 using System.Numerics;
 using Silk.NET.Input;
-using VoxelEngine.Core;
+using DCI.Core;
 
-namespace VoxelEngine.UI;
+namespace DCI.UI;
 
 public partial class MainMenuScreen
 {
-    /// <summary>
-    /// Renders the title/landing sub-screen: game title, splash text, Start/Options/Quit
-    /// buttons, and a reference list of current keybindings in the bottom-left corner.
-    /// This is the default/first sub-screen shown when the menu opens (<see cref="MainMenuState.Title"/>).
-    /// </summary>
+    private BlockLogo? mLogo;
+
+    private static readonly string GameVersion =
+        typeof(MainMenuScreen).Assembly
+            .GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+            .OfType<System.Reflection.AssemblyInformationalVersionAttribute>()
+            .FirstOrDefault()?.InformationalVersion ?? "?";
+
+    /// <summary>Renders the title screen: game title, splash text, nav buttons, and a keybindings reference list.</summary>
     private void RenderTitleScreen(ImGuiWindowFlags windowFlags)
     {
         ImGui.Begin("TitleScreenMainMenu", windowFlags);
@@ -20,48 +24,62 @@ public partial class MainMenuScreen
         var cx = windowSize.X * 0.5f;
         var cy = windowSize.Y * 0.5f;
 
-        // Version (top-left)
         ImGui.SetCursorPos(new Vector2(12, 8));
         ImGui.PushStyleColor(ImGuiCol.Text, ColTextDim);
-        ImGui.Text("Version 1.1R\nBy: Duncan Armstrong");
+        ImGui.Text($"Version {GameVersion}\nBy: Duncan Armstrong");
         ImGui.PopStyleColor();
 
-        // Title
-        ImGui.PushFont(ImGuiController.fontLarge);
-        var titleText = "DC Indev";
-        var ts = ImGui.CalcTextSize(titleText);
-        ImGui.SetCursorPos(new Vector2(cx - ts.X * 0.5f, cy - 160f));
-        ImGui.PushStyleColor(ImGuiCol.Text, ColText);
-        ImGui.Text(titleText);
-        ImGui.PopStyleColor();
-        ImGui.PopFont();
+        const int BUTTON_COUNT = 4;
+        float rowH = BUTTON_HEIGHT + BUTTON_SPACING;
+        float bx = cx - BUTTON_WIDTH * 0.5f;
+        float by = cy - (BUTTON_COUNT * rowH - BUTTON_SPACING) * 0.5f + 30f;
 
-        // Splash text (dimmer, centered)
+        // Laid out upward from the buttons: splash just above them, the logo above that, shrunk if the window is short
+        float s = UIHelper.UI_SCALE;
         var ss = ImGui.CalcTextSize(mCurrentSplash);
-        ImGui.SetCursorPos(new Vector2(cx - ss.X * 0.5f, cy - 115f));
+        float splashY = by - ss.Y - 14f * s;
+        float logoBottom = splashY - 6f * s;
+        float logoW = MathF.Min(MathF.Min(640f * s, windowSize.X - 32f), (logoBottom - 48f * s) * BlockLogo.ASPECT);
+        if (logoW > 0f)
+        {
+            mLogo ??= new BlockLogo(mGame.WorldTexture);
+            mLogo.Draw(ImGui.GetIO().DeltaTime, cx, logoBottom - logoW / BlockLogo.ASPECT, logoW);
+        }
+
+        ImGui.SetCursorPos(new Vector2(cx - ss.X * 0.5f, splashY));
         ImGui.PushStyleColor(ImGuiCol.Text, ColTextDim);
         ImGui.Text(mCurrentSplash);
         ImGui.PopStyleColor();
 
-        // Buttons
-        float bx = cx - BUTTON_WIDTH * 0.5f;
-        float by = cy - 30f;
+        Vector2 Slot(int index) => new(bx, by + rowH * index);
 
-        PushGreenBtn();
-        ImGui.SetCursorPos(new Vector2(bx, by));
-        if (ImGui.Button("Start", new Vector2(BUTTON_WIDTH, BUTTON_HEIGHT)))
+        PushNormalBtn();
+        ImGui.SetCursorPos(Slot(0));
+        if (GuiTextures.Button("Start", new Vector2(BUTTON_WIDTH, BUTTON_HEIGHT)))
         {
             ClickSound();
-            mWorldsLoaded = false;
+            mAreWorldsLoaded = false;
             mSelectedWorld = -1;
             mCurrentState = MainMenuState.WorldSelection;
         }
 
         PopBtn();
 
-        PushGreenBtn();
-        ImGui.SetCursorPos(new Vector2(bx, by + BUTTON_HEIGHT + BUTTON_SPACING));
-        if (ImGui.Button("Options", new Vector2(BUTTON_WIDTH, BUTTON_HEIGHT)))
+        PushNormalBtn();
+        ImGui.SetCursorPos(Slot(1));
+        if (GuiTextures.Button("Multiplayer", new Vector2(BUTTON_WIDTH, BUTTON_HEIGHT)))
+        {
+            ClickSound();
+            LoadRecentServers();
+            LoadUsername();
+            mCurrentState = MainMenuState.Multiplayer;
+        }
+
+        PopBtn();
+
+        PushNormalBtn();
+        ImGui.SetCursorPos(Slot(2));
+        if (GuiTextures.Button("Options", new Vector2(BUTTON_WIDTH, BUTTON_HEIGHT)))
         {
             ClickSound();
             mCurrentState = MainMenuState.Options;
@@ -70,8 +88,8 @@ public partial class MainMenuScreen
         PopBtn();
 
         PushRedBtn();
-        ImGui.SetCursorPos(new Vector2(bx, by + (BUTTON_HEIGHT + BUTTON_SPACING) * 2));
-        if (ImGui.Button("Quit", new Vector2(BUTTON_WIDTH, BUTTON_HEIGHT)))
+        ImGui.SetCursorPos(Slot(3));
+        if (GuiTextures.Button("Quit", new Vector2(BUTTON_WIDTH, BUTTON_HEIGHT)))
         {
             ClickSound();
             OnTitleQuitGame?.Invoke();
@@ -79,8 +97,6 @@ public partial class MainMenuScreen
 
         PopBtn();
 
-        // Controls (bottom-left) - reads live keybindings via KeyName() so this list stays
-        // accurate even after the player rebinds keys on the Keybindings screen.
         ImGui.PushStyleColor(ImGuiCol.Text, ColTextDim);
         string[] controls =
         {
@@ -95,13 +111,13 @@ public partial class MainMenuScreen
             $"{KeyName(Keybindings.ToggleFly)}  -  Fly / Instant break",
             $"{KeyName(Keybindings.Inventory)}  -  Inventory",
             $"{KeyName(Keybindings.Jump)}  -  Jump / Fly up",
-            $"{KeyName(Keybindings.FlyDown)}  -  Fly down",
+            $"{KeyName(Keybindings.Sneak)}  -  Sneak / fly down",
             $"{KeyName(Keybindings.Sprint)}  -  Sprint",
             $"{KeyName(Keybindings.RenderDistUp)}/{KeyName(Keybindings.RenderDistDown)}  -  Render distance",
-            $"{KeyName(Keybindings.Screenshot)}  -  Take screenshot",
+            $"{KeyName(Keybindings.HideUi)}  -  Hide UI",
+            $"{KeyName(Keybindings.CameraScreenshot)}  -  Take screenshot",
+            $"{KeyName(Keybindings.IsometricMap)}  -  Isometric map",
         };
-        // Stack the control lines upward from the bottom edge, sized to fit however many
-        // entries `controls` has (so adding/removing a line doesn't need a manual offset fix).
         float lineH = ImGui.GetTextLineHeightWithSpacing();
         float totalH = controls.Length * lineH;
         float startY = windowSize.Y - totalH - 14f;

@@ -1,23 +1,20 @@
+using DCI.Core;
 using ImGuiNET;
 using System;
 using System.Numerics;
-using VoxelEngine.Saving;
+using DCI.Saving;
 
-namespace VoxelEngine.UI;
+namespace DCI.UI;
 
 public partial class MainMenuScreen
 {
-    /// <summary>
-    /// Renders the saved-worlds list with Play/Delete/New World/Back actions. Lazily refreshes
-    /// the world list from disk the first time this screen is shown (<see cref="mWorldsLoaded"/>
-    /// guard) rather than every frame. Only called while <c>mCurrentState == MainMenuState.WorldSelection</c>.
-    /// </summary>
+    /// <summary>Draws the saved worlds list with Play, Delete, Rename, New World and Back.</summary>
     private void RenderWorldSelectionScreen(ImGuiWindowFlags flags)
     {
-        if (!mWorldsLoaded)
+        if (!mAreWorldsLoaded)
         {
             RefreshWorldList();
-            mWorldsLoaded = true;
+            mAreWorldsLoaded = true;
         }
 
         ImGui.Begin("WorldSelectionMenu", flags);
@@ -46,7 +43,10 @@ public partial class MainMenuScreen
             ImGui.Text(noText);
             ImGui.PopStyleColor();
         }
-        else
+
+        int doubleClicked = -1;
+
+        if (mAvailableWorlds.Count > 0)
         {
             ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new Vector2(0, 0));
 
@@ -61,18 +61,27 @@ public partial class MainMenuScreen
                 {
                     var drawList = ImGui.GetWindowDrawList();
                     var cursorScreen = ImGui.GetCursorScreenPos();
-                    drawList.AddRectFilled(cursorScreen, new Vector2(cursorScreen.X + listW - 20f, cursorScreen.Y + 48f), ImGui.ColorConvertFloat4ToU32(new Vector4(0.06f, 0.08f, 0.06f, 0.5f)));
+                    drawList.AddRectFilled(cursorScreen, new Vector2(cursorScreen.X + listW - 20f, cursorScreen.Y + 48f), ImGui.ColorConvertFloat4ToU32(UITheme.RowStripe));
                 }
 
-                if (ImGui.Selectable($"##world_{i}", selected, ImGuiSelectableFlags.None, new Vector2(0, 48)))
+                if (ImGui.Selectable($"##world_{i}", selected, ImGuiSelectableFlags.AllowDoubleClick, new Vector2(0, 48)))
+                {
                     mSelectedWorld = i;
+                    if (ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left))
+                        doubleClicked = i;
+                }
 
                 var itemMin = ImGui.GetItemRectMin();
                 var itemMax = ImGui.GetItemRectMax();
                 var dl = ImGui.GetWindowDrawList();
 
                 dl.AddText(new Vector2(itemMin.X + 12f, itemMin.Y + 6f), ImGui.ColorConvertFloat4ToU32(ColText), world.WorldName);
-                dl.AddText(new Vector2(itemMin.X + 12f, itemMin.Y + 26f), ImGui.ColorConvertFloat4ToU32(ColTextDim), $"Last played: {lastPlayed} - {world.WorldSize}x{world.WorldSize}");
+                dl.AddText(new Vector2(itemMin.X + 12f, itemMin.Y + 26f), ImGui.ColorConvertFloat4ToU32(ColTextDim), $"Last played: {lastPlayed}");
+
+                string mode = world.IsCreative ? "Creative" : "Survival";
+                float modeW = ImGui.CalcTextSize(mode).X;
+                dl.AddText(new Vector2(itemMax.X - 12f - modeW, itemMin.Y + 6f),
+                    ImGui.ColorConvertFloat4ToU32(world.IsCreative ? ColCreative : ColTextDim), mode);
 
                 if (i < mAvailableWorlds.Count - 1)
                 {
@@ -86,67 +95,73 @@ public partial class MainMenuScreen
 
         ImGui.EndChild();
 
+        // After the list is finished drawing, since loading leaves this screen
+        if (doubleClicked >= 0)
+        {
+            PlayWorld(doubleClicked);
+        }
+
         bool hasSel = mSelectedWorld >= 0 && mSelectedWorld < mAvailableWorlds.Count;
 
         if (hasSel && ImGui.IsKeyPressed(ImGuiKey.Delete))
             mShowDeleteConfirm = true;
 
         float btnY = windowSize.Y - 62f;
-        float totalW = BUTTON_WIDTH * 4 + BUTTON_SPACING * 3;
+        float totalW = BUTTON_WIDTH * 5 + BUTTON_SPACING * 4;
         float bx = cx - totalW * 0.5f;
 
-        // Play - loads the currently selected saved world. World type/theme (0, 0) are unused
-        // for an existing world (only relevant during generation of a brand new one), so they're
-        // passed as placeholders; the actual terrain is read back from the save data instead.
+        // Theme 0 is a placeholder; loading reads the real one from the save
         PushDisableableBtn(hasSel, false);
         ImGui.SetCursorPos(new Vector2(bx, btnY));
-        if (ImGui.Button("Play", new Vector2(BUTTON_WIDTH, BUTTON_HEIGHT)) && hasSel)
+        if (GuiTextures.Button("Play", new Vector2(BUTTON_WIDTH, BUTTON_HEIGHT), hasSel))
         {
-            ClickSound();
-            Serialization.WorldName = mAvailableWorlds[mSelectedWorld].WorldName;
-            var selWorld = mAvailableWorlds[mSelectedWorld];
-            OnStartGame?.Invoke(Serialization.GetWorldSize(selWorld.WorldName), mVolSfx, mVolMusic, 0, 0, selWorld.IsCreative);
+            PlayWorld(mSelectedWorld);
         }
         PopDisableableBtn(hasSel, false);
 
-        // Delete
         PushDisableableBtn(hasSel, true);
         ImGui.SetCursorPos(new Vector2(bx + (BUTTON_WIDTH + BUTTON_SPACING), btnY));
-        if (ImGui.Button("Delete", new Vector2(BUTTON_WIDTH, BUTTON_HEIGHT)) && hasSel)
+        if (GuiTextures.Button("Delete", new Vector2(BUTTON_WIDTH, BUTTON_HEIGHT), hasSel))
         {
             ClickSound();
             mShowDeleteConfirm = true;
         }
         PopDisableableBtn(hasSel, true);
 
-        // New World
-        PushGreenBtn();
+        PushDisableableBtn(hasSel, false);
         ImGui.SetCursorPos(new Vector2(bx + (BUTTON_WIDTH + BUTTON_SPACING) * 2, btnY));
-        if (ImGui.Button("New World", new Vector2(BUTTON_WIDTH, BUTTON_HEIGHT)))
+        if (GuiTextures.Button("Rename", new Vector2(BUTTON_WIDTH, BUTTON_HEIGHT), hasSel))
         {
             ClickSound();
-            mWorldSize = 16;
-            mWorldType = 0;
-            mWorldTheme = 0;
+            SetInputBuffer(mRenameBuffer, mAvailableWorlds[mSelectedWorld].WorldName);
+            mShowRename = true;
+        }
+        PopDisableableBtn(hasSel, false);
+
+        PushNormalBtn();
+        ImGui.SetCursorPos(new Vector2(bx + (BUTTON_WIDTH + BUTTON_SPACING) * 3, btnY));
+        if (GuiTextures.Button("New World", new Vector2(BUTTON_WIDTH, BUTTON_HEIGHT)))
+        {
+            ClickSound();
             mIsCreative = false;
+            mHintTypedName = null;
+            mNewWorldDifficulty = Difficulty.Normal;
             SetInputBuffer(mWorldNameBuffer, "New World");
+            SetInputBuffer(mSeedBuffer, "");
             mCurrentState = MainMenuState.NewGame;
         }
         PopBtn();
 
-        // Back
-        PushGreenBtn();
-        ImGui.SetCursorPos(new Vector2(bx + (BUTTON_WIDTH + BUTTON_SPACING) * 3, btnY));
-        if (ImGui.Button("Back", new Vector2(BUTTON_WIDTH, BUTTON_HEIGHT)))
+        PushNormalBtn();
+        ImGui.SetCursorPos(new Vector2(bx + (BUTTON_WIDTH + BUTTON_SPACING) * 4, btnY));
+        if (GuiTextures.Button("Back", new Vector2(BUTTON_WIDTH, BUTTON_HEIGHT)))
         {
             ClickSound();
             mCurrentState = MainMenuState.Title;
         }
         PopBtn();
 
-        // ImGui popups must be opened via OpenPopup() before BeginPopupModal() will show them;
-        // mShowDeleteConfirm is a one-frame trigger flag set by the Delete button or Del key,
-        // consumed here and reset immediately so it only fires the popup once.
+        // OpenPopup must run before BeginPopupModal shows it; the flag is cleared at once so it fires once
         if (mShowDeleteConfirm && hasSel)
         {
             ImGui.OpenPopup("Delete World?");
@@ -155,11 +170,75 @@ public partial class MainMenuScreen
 
         RenderDeletePopup(cx, windowSize.Y);
 
+        if (mShowRename && hasSel)
+        {
+            ImGui.OpenPopup("Rename World");
+            mShowRename = false;
+        }
+
+        RenderRenamePopup(cx, windowSize.Y);
+
         ImGui.End();
     }
 
-    // Modal confirmation dialog for world deletion; must be called every frame (even when not
-    // open) since ImGui's popup ID needs BeginPopupModal to be reached for OpenPopup to work.
+    private void PlayWorld(int index)
+    {
+        ClickSound();
+        var world = mAvailableWorlds[index];
+        Serialization.WorldName = world.WorldName;
+        OnStartGame?.Invoke(GameSettings.SfxVolume, GameSettings.MusicVolume, world.IsCreative);
+    }
+
+    /// <summary>Like the delete popup, called every frame; a name that is empty, invalid or taken leaves the dialog open</summary>
+    private void RenderRenamePopup(float cx, float winH)
+    {
+        bool hasSel = mSelectedWorld >= 0 && mSelectedWorld < mAvailableWorlds.Count;
+
+        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(20, 16));
+        ImGui.PushStyleVar(ImGuiStyleVar.WindowRounding, ROUNDING);
+        ImGui.PushStyleColor(ImGuiCol.PopupBg, ColPanel);
+        ImGui.PushStyleColor(ImGuiCol.Border, ColPanelBorder);
+        ImGui.PushStyleColor(ImGuiCol.Text, ColText);
+
+        if (ImGui.BeginPopupModal("Rename World", ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoMove))
+        {
+            var popupW = 360f;
+            ImGui.SetWindowSize(new Vector2(popupW, 0));
+            ImGui.SetWindowPos(new Vector2(cx - popupW * 0.5f, winH * 0.5f - 70f));
+
+            ImGui.SetNextItemWidth(popupW - 40f);
+            ImGui.InputText("##rename", mRenameBuffer, (uint)mRenameBuffer.Length);
+            ImGui.Spacing();
+
+            float bw = (popupW - 40f - BUTTON_SPACING) * 0.5f;
+
+            PushNormalBtn();
+            if (GuiTextures.Button("Rename", new Vector2(bw, 36), hasSel)
+                && Serialization.RenameWorld(mAvailableWorlds[mSelectedWorld].WorldName, GetStringFromBuffer(mRenameBuffer)))
+            {
+                ClickSound();
+                RefreshWorldList();
+                ImGui.CloseCurrentPopup();
+            }
+            PopBtn();
+
+            ImGui.SameLine(0, BUTTON_SPACING);
+
+            PushNormalBtn();
+            if (GuiTextures.Button("Cancel", new Vector2(bw, 36)))
+            {
+                ImGui.CloseCurrentPopup();
+            }
+            PopBtn();
+
+            ImGui.EndPopup();
+        }
+
+        ImGui.PopStyleColor(3);
+        ImGui.PopStyleVar(2);
+    }
+
+    /// <summary>Must be called every frame (even when not open) since ImGui's popup ID needs BeginPopupModal reached for OpenPopup to work</summary>
     private void RenderDeletePopup(float cx, float winH)
     {
         bool hasSel = mSelectedWorld >= 0 && mSelectedWorld < mAvailableWorlds.Count;
@@ -187,24 +266,28 @@ public partial class MainMenuScreen
 
             float bw = (popupW - 40f - BUTTON_SPACING) * 0.5f;
 
+            bool enter = ImGui.IsKeyPressed(ImGuiKey.Enter, false) || ImGui.IsKeyPressed(ImGuiKey.KeypadEnter, false);
+
             PushRedBtn();
-            if (ImGui.Button("Delete", new Vector2(bw, 36)))
+            if (GuiTextures.Button("Delete", new Vector2(bw, 36)) || (enter && hasSel))
             {
                 ClickSound();
                 Serialization.DeleteWorld(name);
                 mSelectedWorld = -1;
-                mWorldsLoaded = false;
+                mAreWorldsLoaded = false;
                 RefreshWorldList();
-                mWorldsLoaded = true;
+                mAreWorldsLoaded = true;
                 ImGui.CloseCurrentPopup();
             }
             PopBtn();
 
             ImGui.SameLine(0, BUTTON_SPACING);
 
-            PushGreenBtn();
-            if (ImGui.Button("Cancel", new Vector2(bw, 36)))
+            PushNormalBtn();
+            if (GuiTextures.Button("Cancel", new Vector2(bw, 36)))
+            {
                 ImGui.CloseCurrentPopup();
+            }
             PopBtn();
 
             ImGui.EndPopup();

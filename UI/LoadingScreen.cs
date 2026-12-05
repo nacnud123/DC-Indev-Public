@@ -1,63 +1,81 @@
-﻿// Loading screen, just has code to render "Loading..." on the screen. | DA | 2/5/26
-using ImGuiNET;
+﻿using ImGuiNET;
 using System;
 using System.Numerics;
 
-namespace VoxelEngine.UI;
+namespace DCI.UI;
 
-/// <summary>
-/// Fullscreen black "Loading..." overlay shown by <c>Game</c> while a world is being generated
-/// or read from disk. Purely presentational - has no update logic or state of its own.
-/// </summary>
+/// <summary>Full screen overlay shown while a world generates, loads or saves.</summary>
 internal class LoadingScreen
 {
-    /// <summary>
-    /// Draws a fullscreen, non-interactive black window with a centered "Loading..." label.
-    /// Called once per frame while <c>GameState.Loading</c> is active.
-    /// </summary>
-    public void Render()
+    public readonly record struct Step(string Status, float Progress);
+
+    private static readonly string[] Tips =
+    [
+        "Torches keep monsters from spawning nearby",
+        "Sleeping in a bed skips the night",
+        "Shamblers burn in daylight, Stalkers don't",
+        "Gravel sometimes drops flint",
+        "Hold sneak to stop yourself falling off edges",
+    ];
+
+    private Step mStep = new("Starting", 0f);
+
+    private float mShown;
+    private string mTip = Tips[0];
+    private string mTitle = "Loading world";
+
+    public void Begin(string title = "Loading world")
     {
-        var io = ImGui.GetIO();
-        var displaySize = io.DisplaySize;
+        mTitle = title;
+        mStep = new Step("Starting", 0f);
+        mShown = 0f;
+        mTip = Tips[Random.Shared.Next(Tips.Length)];
+    }
 
-        // Window covers the entire viewport so it fully obscures whatever was rendered before.
+    public void Show(Step step) => mStep = step;
+
+    public void Render(float dt)
+    {
+        mShown += (mStep.Progress - mShown) * Math.Min(1f, dt * 8f);
+
+        var display = ImGui.GetIO().DisplaySize;
         ImGui.SetNextWindowPos(Vector2.Zero);
-        ImGui.SetNextWindowSize(displaySize);
+        ImGui.SetNextWindowSize(display);
 
-        // Strip every bit of normal window chrome/interaction - this is a static overlay,
-        // not a real window the player can move, resize, or focus.
-        ImGuiWindowFlags windowFlags = ImGuiWindowFlags.NoTitleBar |
-                                         ImGuiWindowFlags.NoResize |
-                                         ImGuiWindowFlags.NoMove |
-                                         ImGuiWindowFlags.NoCollapse |
-                                         ImGuiWindowFlags.NoScrollbar |
-                                         ImGuiWindowFlags.NoScrollWithMouse |
-                                         ImGuiWindowFlags.NoBringToFrontOnFocus |
-                                         ImGuiWindowFlags.NoFocusOnAppearing;
+        var flags = ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoResize | ImGuiWindowFlags.NoMove |
+                    ImGuiWindowFlags.NoCollapse | ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse |
+                    ImGuiWindowFlags.NoBringToFrontOnFocus | ImGuiWindowFlags.NoFocusOnAppearing;
 
-        // Opaque black background for the whole window.
-        ImGui.PushStyleColor(ImGuiCol.WindowBg, new Vector4(0.0f, 0.0f, 0.0f, 1f));
+        ImGui.PushStyleColor(ImGuiCol.WindowBg, new Vector4(0f, 0f, 0f, 1f));
+        ImGui.Begin("LoadingGame", flags);
 
-        ImGui.Begin("LoadingGame", windowFlags);
+        float cx = display.X * .5f, cy = display.Y * .5f;
 
-        var windowSize = ImGui.GetWindowSize();
-        var centerX = windowSize.X * 0.5f;
-        var centerY = windowSize.Y * 0.5f;
-
-        var titleText = "Loading...";
-        ImGui.PushFont(ImGuiController.fontLarge);
-
-        // Center the text by offsetting the cursor by half the measured text size in each axis.
-        var titleSize = ImGui.CalcTextSize(titleText);
-        ImGui.SetCursorPos(new Vector2(centerX - titleSize.X * 0.5f, centerY - titleSize.Y * 0.5f));
-        ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(0.2f, 0.8f, 0.2f, 1.0f));
-        ImGui.Text(titleText);
-        ImGui.PopStyleColor();
-
+        ImGui.PushFont(ImGuiController.FontLarge);
+        CenteredText(mTitle, cy - 70f, UITheme.Text);
         ImGui.PopFont();
-        ImGui.End();
 
+        CenteredText(mStep.Status, cy - 20f, new Vector4(0.85f, .85f, .85f, 1f));
+
+        const float BAR_W = 360, BAR_H = 14f;
+        var draw = ImGui.GetWindowDrawList();
+        var min = new Vector2(cx - BAR_W * 0.5f, cy + 10f);
+        var max = min + new Vector2(BAR_W, BAR_H);
+        draw.AddRectFilled(min, max, ImGui.GetColorU32(UITheme.Frame));
+        draw.AddRectFilled(min, new Vector2(min.X + BAR_W * Math.Clamp(mShown, 0f, 1f), max.Y),
+            ImGui.GetColorU32(UITheme.Accent));
+        draw.AddRect(min, max, ImGui.GetColorU32(UITheme.PanelBorder));
+
+        CenteredText(mTip, display.Y - 60f, new Vector4(0.6f, 0.6f, 0.6f, 1f));
+
+        ImGui.End();
         ImGui.PopStyleColor();
     }
-}
 
+    private static void CenteredText(string text, float y, Vector4 color)
+    {
+        var size = ImGui.CalcTextSize(text);
+        ImGui.SetCursorPos(new Vector2((ImGui.GetWindowWidth() - size.X) * 0.5f, y));
+        ImGui.TextColored(color, text);
+    }
+}

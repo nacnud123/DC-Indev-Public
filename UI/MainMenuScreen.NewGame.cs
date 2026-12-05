@@ -1,18 +1,17 @@
+using DCI.Core;
 using ImGuiNET;
 using System;
 using System.Numerics;
-using VoxelEngine.Saving;
+using DCI.Saving;
 
-namespace VoxelEngine.UI;
+namespace DCI.UI;
 
 public partial class MainMenuScreen
 {
-    /// <summary>
-    /// Renders the "Create New World" form (name, type, size, theme, creative toggle) and
-    /// handles Create/Cancel. On Create, persists a new world via <c>Serialization.CreateWorld</c>
-    /// and raises <see cref="OnStartGame"/> to hand off to Game.cs. Only called while
-    /// <c>mCurrentState == MainMenuState.NewGame</c>.
-    /// </summary>
+    private string? mHintTypedName;
+    private string mHintSavedName = "";
+
+    /// <summary>Renders the "Create New World" form and hands off to Game.cs via <see cref="OnStartGame"/> on Create.</summary>
     private void RenderNewGameScreen(ImGuiWindowFlags flags)
     {
         ImGui.Begin("NewGameMenu", flags);
@@ -28,17 +27,14 @@ public partial class MainMenuScreen
         const float rowGap = 10f;
         const float bigGap = 50f;
 
-        // Panel height is derived from the sum of every row's height plus its gap, rather than
-        // a fixed constant, so the form auto-fits its rows whenever a row's height changes above.
         float formW = 440f;
         float formH = PANEL_PAD
-                      + labelH + inputH + rowGap    // Name
-                      + BUTTON_HEIGHT + rowGap       // Type
-                      + labelH + inputH + rowGap     // Size
-                      + BUTTON_HEIGHT + rowGap       // Theme
-                      + BUTTON_HEIGHT + bigGap       // Creative + large gap
-                      + BUTTON_HEIGHT + rowGap       // Create
-                      + BUTTON_HEIGHT               // Cancel
+                      + labelH + inputH + rowGap
+                      + labelH + inputH + rowGap
+                      + BUTTON_HEIGHT + rowGap
+                      + BUTTON_HEIGHT + bigGap
+                      + BUTTON_HEIGHT + rowGap
+                      + BUTTON_HEIGHT
                       + PANEL_PAD;
 
         float formX = cx - formW * 0.5f;
@@ -50,67 +46,54 @@ public partial class MainMenuScreen
         float fieldX = formX + PANEL_PAD;
         float y = formY + PANEL_PAD;
 
-        // World Name
         ImGui.PushStyleColor(ImGuiCol.Text, ColText);
         ImGui.SetCursorPos(new Vector2(fieldX, y));
         ImGui.Text("World Name");
         ImGui.PopStyleColor();
+
+        // Warns before Create when the name is taken (or altered), showing the name it will really get
+        string typedName = GetStringFromBuffer(mWorldNameBuffer).Trim();
+        if (typedName != mHintTypedName)
+        {
+            mHintTypedName = typedName;
+            mHintSavedName = Serialization.UniqueWorldName(typedName);
+        }
+        string savedName = mHintSavedName;
+        if (typedName.Length > 0 && savedName != typedName)
+        {
+            string hint = $"Will be saved as: {savedName}";
+            float hintW = ImGui.CalcTextSize(hint).X;
+            ImGui.SetCursorPos(new Vector2(fieldX + fieldW - hintW, y));
+            ImGui.PushStyleColor(ImGuiCol.Text, ColTextDim);
+            ImGui.Text(hint);
+            ImGui.PopStyleColor();
+        }
         y += labelH;
         ImGui.SetCursorPos(new Vector2(fieldX, y));
         ImGui.SetNextItemWidth(fieldW);
         ImGui.InputText("##worldname", mWorldNameBuffer, (uint)mWorldNameBuffer.Length);
         y += inputH + rowGap;
 
-        // Type
-        PushGreenBtn();
-        ImGui.SetCursorPos(new Vector2(fieldX, y));
-        if (ImGui.Button($"Type: {WorldTypes[mWorldType]} >##type", new Vector2(fieldW, BUTTON_HEIGHT)))
-        {
-            ClickSound();
-            mWorldType = (mWorldType + 1) % WorldTypes.Length;
-        }
-        PopBtn();
-        y += BUTTON_HEIGHT + rowGap;
-
-        // World Size
         ImGui.PushStyleColor(ImGuiCol.Text, ColText);
         ImGui.SetCursorPos(new Vector2(fieldX, y));
-        ImGui.Text("World Size");
-        ImGui.SameLine();
-        ImGui.PushStyleColor(ImGuiCol.Text, ColTextDim);
-        ImGui.Text("(even, 8-4096)");
-        ImGui.PopStyleColor(2);
+        ImGui.Text("Seed (leave blank for random)");
+        ImGui.PopStyleColor();
         y += labelH;
         ImGui.SetCursorPos(new Vector2(fieldX, y));
         ImGui.SetNextItemWidth(fieldW);
-        var previous = mWorldSize;
-        if (ImGui.InputInt("##worldsize", ref mWorldSize))
-        {
-            ClickSound();
-            mWorldSize = Math.Clamp(mWorldSize, MIN_WORLD_SIZE, MAX_WORLD_SIZE);
-            // World size must be even (chunk grid dimension); if the edit produced an odd
-            // value, nudge it by 1 in the direction the value was changing, then re-clamp
-            // in case that nudge pushed it back out of range at either bound.
-            if ((mWorldSize & 1) != 0)
-            {
-                mWorldSize += mWorldSize > previous ? 1 : -1;
-                mWorldSize = Math.Clamp(mWorldSize, MIN_SCREEN_SCALING, MAX_SCREEN_SCALING);
-            }
-        }
+        ImGui.InputText("##seed", mSeedBuffer, (uint)mSeedBuffer.Length);
         y += inputH + rowGap;
 
-        // Theme
-        PushGreenBtn();
+        PushNormalBtn();
         ImGui.SetCursorPos(new Vector2(fieldX, y));
-        if (ImGui.Button($"Theme: {WorldThemes[mWorldTheme]} >##theme", new Vector2(fieldW, BUTTON_HEIGHT)))
+        if (GuiTextures.Button($"Difficulty: {mNewWorldDifficulty} >##difficulty", new Vector2(fieldW, BUTTON_HEIGHT)))
         {
             ClickSound();
-            mWorldTheme = (mWorldTheme + 1) % WorldThemes.Length;
+            mNewWorldDifficulty = (Difficulty)(((int)mNewWorldDifficulty + 1) % 4);
         }
         PopBtn();
         y += BUTTON_HEIGHT + rowGap;
 
-        // Creative Mode
         ImGui.SetCursorPos(new Vector2(fieldX, y));
         ImGui.PushStyleColor(ImGuiCol.Text, ColText);
         ImGui.PushStyleColor(ImGuiCol.CheckMark, ColText);
@@ -119,37 +102,35 @@ public partial class MainMenuScreen
         ImGui.PushStyleColor(ImGuiCol.FrameBgActive, ColFrameActive);
 
         if (ImGui.Checkbox("##creative", ref mIsCreative))
+        {
             ClickSound();
+        }
 
         ImGui.SameLine();
         ImGui.Text("Creative Mode");
         ImGui.PopStyleColor(5);
         y += BUTTON_HEIGHT + bigGap;
 
-        // Create - falls back to a default name if the player left the field blank, writes the
-        // new world to disk immediately (seed: null = random), then signals Game.cs to load it.
-        PushGreenBtn();
+        PushNormalBtn();
         ImGui.SetCursorPos(new Vector2(fieldX, y));
-        if (ImGui.Button("Create", new Vector2(fieldW, BUTTON_HEIGHT)))
+        if (GuiTextures.Button("Create", new Vector2(fieldW, BUTTON_HEIGHT)))
         {
             ClickSound();
-            string worldName = GetStringFromBuffer(mWorldNameBuffer).Trim();
-            if (string.IsNullOrEmpty(worldName))
-                worldName = "New World";
+            string worldName = Serialization.UniqueWorldName(GetStringFromBuffer(mWorldNameBuffer));
             Serialization.WorldName = worldName;
-            Serialization.CreateWorld(worldName, null, mWorldSize, mWorldType, mWorldTheme, isCreative: mIsCreative);
-            OnStartGame?.Invoke(mWorldSize, mVolSfx, mVolMusic, mWorldType, mWorldTheme, mIsCreative);
+            int? seed = Serialization.ParseSeed(GetStringFromBuffer(mSeedBuffer));
+            Serialization.CreateWorld(worldName, seed, isCreative: mIsCreative, difficulty: mNewWorldDifficulty);
+            OnStartGame?.Invoke(GameSettings.SfxVolume, GameSettings.MusicVolume, mIsCreative);
         }
         PopBtn();
         y += BUTTON_HEIGHT + rowGap;
 
-        // Cancel
-        PushGreenBtn();
+        PushNormalBtn();
         ImGui.SetCursorPos(new Vector2(fieldX, y));
-        if (ImGui.Button("Cancel", new Vector2(fieldW, BUTTON_HEIGHT)))
+        if (GuiTextures.Button("Cancel", new Vector2(fieldW, BUTTON_HEIGHT)))
         {
             ClickSound();
-            mWorldsLoaded = false;
+            mAreWorldsLoaded = false;
             mCurrentState = MainMenuState.WorldSelection;
         }
         PopBtn();

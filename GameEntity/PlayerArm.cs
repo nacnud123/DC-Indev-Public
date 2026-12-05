@@ -1,24 +1,22 @@
-// Renders the player's first-person arm and held item. Handles block, thick-sprite item, and bare-arm display with swing, equip-dip, and walk-bob animations. | DA | 2/21/26
-
 using System.IO;
 using Silk.NET.OpenGL;
 
-using StbImageSharp;
-using VoxelEngine.Items;
-using VoxelEngine.Rendering;
-using Shader = VoxelEngine.Rendering.Shader;
-using VoxelEngine.Terrain;
-using VoxelEngine.Terrain.Blocks;
-using VoxelEngine.Utils;
+using DCI.Core;
+using DCI.Items;
+using DCI.Rendering;
+using DCI.Saving;
+using Shader = DCI.Rendering.Shader;
+using DCI.Terrain;
+using DCI.Terrain.Blocks;
+using DCI.Utils;
 
-namespace VoxelEngine.GameEntity;
+namespace DCI.GameEntity;
 
+/// <summary>Renders the first person arm and held item (block, thick sprite or bare arm) with swing, equip dip and walk bob</summary>
 public class PlayerArm
 {
-    // Constants
-
-    private const string ARM_MODEL = "Resources/Entities/Sheep/SheepLeg/SheepLeg.obj";
-    private const string ARM_TEXTURE = "Resources/Entities/Sheep/SheepLeg/Leg.png";
+    private const string ARM_MODEL = "Resources/Entities/Player/PlayerArm/PlayerArm.obj";
+    private const string ARM_TEXTURE = "Resources/Entities/Player/PlayerArm/Arm.png";
 
     private const float ARM_FOV = 70f;
     private const float ARM_SCALE = 2f;
@@ -26,6 +24,15 @@ public class PlayerArm
     private const float ITEM_SCALE = 0.65f;
 
     private const float SWING_SPEED = 4f;
+
+    private const float SWING_INWARD = 0.3f;
+    private const float SWING_LIFT = 0.12f;
+    private const float SWING_PUSH = 0.2f;
+    private const float SWING_PITCH_DEG = 60f;
+    private const float SWING_ROLL_DEG = 20f;
+    private const float SWING_YAW_DEG = 15f;
+
+    private static readonly Vector3 ArmCentre = new(0.03125f, 0.09375f, 0.03125f);
     private const float EQUIP_SPEED = 5f;
     private const float EQUIP_AMOUNT = 0.5f;
 
@@ -46,8 +53,6 @@ public class PlayerArm
     private const string VERT_SHADER = "Shaders/PlayerArmVert.glsl";
     private const string FRAG_SHADER = "Shaders/PlayerArmFrag.glsl";
 
-    // State
-
     private readonly EntityModel mArmModel;
     private readonly Texture mWorldTexture;
     private readonly Texture mItemTexture;
@@ -61,13 +66,14 @@ public class PlayerArm
 
     private float mSwingProgress = -1f;
     private float mBobPhase;
-    private bool mSwingRequested;
+    private bool mIsSwingRequested;
 
     private float mEquipProgress = -1f;
     private ItemStack? mDisplayedStack;
     private ItemStack? mPendingStack;
 
     private ItemStack? mCachedStack;
+    private TextureCoords mCachedItemCoords;
     private float[]? mCachedMesh;
 
     private float mItemRotZ = 65f;
@@ -90,19 +96,22 @@ public class PlayerArm
     private float mDecoTransX = 0.805f;
     private float mDecoTransY = -0.468f;
     private float mDecoTransZ = -0.85f;
-
+    
+    private Camera mCamera = null!;
+    private World mWorld = null!;
 
     private readonly record struct FrameAnim(
         float BobX,
         float BobY,
         float BobTilt,
+        float SwingX,
         float SwingY,
         float SwingZ,
+        Matrix4x4 SwingTurn,
         float EquipDip);
 
-    public PlayerArm(Texture worldTexture, Texture itemTexture, string worldAtlasPath, string itemAtlasPath)
+    public PlayerArm(Texture worldTexture, Texture itemTexture)
     {
-        Entity.InitShader();
         mArmModel = EntityModel.Load(ARM_MODEL, ARM_TEXTURE);
 
         mWorldTexture = worldTexture;
@@ -122,28 +131,13 @@ public class PlayerArm
         gl.EnableVertexAttribArray(2);
         gl.BindVertexArray(0);
 
-        StbImage.stbi_set_flip_vertically_on_load(0);
-
-        ImageResult itemAtlas;
-        using (var s = File.OpenRead(itemAtlasPath))
-            itemAtlas = ImageResult.FromStream(s, ColorComponents.RedGreenBlueAlpha);
-
-        mItemAtlasTilePixels = itemAtlas.Width / UvHelper.TILE_COUNT;
-        mItemAtlasAlpha = LoadAlphaFlipped(itemAtlas);
-
-        ImageResult worldAtlas;
-        using (var s = File.OpenRead(worldAtlasPath))
-            worldAtlas = ImageResult.FromStream(s, ColorComponents.RedGreenBlueAlpha);
-
-        mWorldAtlasTilePixels = worldAtlas.Width / UvHelper.TILE_COUNT;
-        mWorldAtlasAlpha = LoadAlphaFlipped(worldAtlas);
-
-        StbImage.stbi_set_flip_vertically_on_load(1);
+        (mItemAtlasAlpha, mItemAtlasTilePixels) = RenderBackend.Current.GetAtlasAlpha(itemAtlas: true)!.Value;
+        (mWorldAtlasAlpha, mWorldAtlasTilePixels) = RenderBackend.Current.GetAtlasAlpha(itemAtlas: false)!.Value;
     }
 
-    // Animation
+    public void TriggerSwing() => mIsSwingRequested = true;
 
-    public void TriggerSwing() => mSwingRequested = true;
+    public float SwingProgress => mSwingProgress;
 
     public void Update(float deltaTime, float horizontalSpeed)
     {
@@ -152,27 +146,19 @@ public class PlayerArm
             mSwingProgress += deltaTime * SWING_SPEED;
 
             if (mSwingProgress >= 1f)
-                mSwingProgress = mSwingRequested ? 0f : -1f;
+                mSwingProgress = mIsSwingRequested ? 0f : -1f;
         }
-        else if (mSwingRequested)
+        else if (mIsSwingRequested)
         {
             mSwingProgress = 0f;
         }
 
-        mSwingRequested = false;
+        mIsSwingRequested = false;
 
-        if (mEquipProgress >= 0f)
-        {
-            mEquipProgress += deltaTime * EQUIP_SPEED;
-
-            if (mEquipProgress >= 0.5f && mDisplayedStack != mPendingStack)
-                mDisplayedStack = mPendingStack;
-
-            if (mEquipProgress >= 1f)
-                mEquipProgress = -1f;
-        }
-
-        if (horizontalSpeed > 0.1f)
+        // With view bobbing off the hand holds still too
+        if (!GameSettings.UseViewBobbing)
+            mBobPhase = 0f;
+        else if (horizontalSpeed > 0.1f)
             mBobPhase += deltaTime * BOB_SPEED;
     }
 
@@ -183,36 +169,49 @@ public class PlayerArm
         float bobTilt = MathF.Sin(mBobPhase) * BOB_TILT_DEG;
         float equipDip = mEquipProgress >= 0f ? MathF.Sin(mEquipProgress * MathF.PI) * EQUIP_AMOUNT : 0f;
 
-        float swingY = 0f, swingZ = 0f;
+        float swingX = 0f, swingY = 0f, swingZ = 0f;
+        var swingTurn = Matrix4x4.Identity;
+
         if (mSwingProgress >= 0f)
         {
             float t = mSwingProgress;
 
-            if (t < 0.25f)
-            {
-                float u = t / 0.25f;
-                swingY = 0.08f * MathF.Sin(u * MathF.PI * 0.5f);
-            }
-            else if (t < 0.55f)
-            {
-                float u = (t - 0.25f) / 0.30f;
-                swingY = (0.08f + (-0.06f - 0.08f) * u);
-                swingZ = -0.2f * MathF.Sin(u * MathF.PI);
-            }
-            else
-            {
-                float u = 1f - (t - 0.55f) / 0.45f;
-                swingY = -0.06f * u;
-            }
+            // Out fast and back slow; the lift peaks early then dips below rest, the turn trails behind
+            float snap = MathF.Sin(MathF.Sqrt(t) * MathF.PI);
+            float lift = MathF.Sin(MathF.Sqrt(t) * MathF.Tau);
+            float late = MathF.Sin(t * t * MathF.PI);
+
+            swingX = -SWING_INWARD * snap;
+            swingY = SWING_LIFT * lift;
+            swingZ = -SWING_PUSH * MathF.Sin(t * MathF.PI);
+            swingTurn = Matrix4x4.CreateRotationY(float.DegreesToRadians(-SWING_YAW_DEG * late))
+                        * Matrix4x4.CreateRotationZ(float.DegreesToRadians(SWING_ROLL_DEG * snap))
+                        * Matrix4x4.CreateRotationX(float.DegreesToRadians(-SWING_PITCH_DEG * snap));
         }
 
-        return new FrameAnim(bobX, bobY + equipDip, bobTilt, swingY, swingZ, equipDip);
+        return new FrameAnim(bobX, bobY + equipDip, bobTilt, swingX, swingY, swingZ, swingTurn, equipDip);
     }
 
-    // Rendering
-
-    public void Render(Camera camera, ItemStack? heldStack)
+    private void AdvanceEquip(float deltaTime)
     {
+        if (mEquipProgress < 0f)
+            return;
+
+        mEquipProgress += deltaTime * EQUIP_SPEED;
+
+        if (mEquipProgress >= 0.5f && mDisplayedStack != mPendingStack)
+            mDisplayedStack = mPendingStack;
+
+        if (mEquipProgress >= 1f)
+            mEquipProgress = -1f;
+    }
+
+    /// <summary>Also runs the equip animation, since Update only runs while playing and the held stack can change in any screen</summary>
+    public void Render(World world, Camera camera, ItemStack? heldStack, float deltaTime)
+    {
+        mCamera = camera;
+        mWorld = world;
+        
         Matrix4x4 proj =
             Matrix4x4.CreatePerspectiveFieldOfView(float.DegreesToRadians(ARM_FOV), camera.AspectRatio, 0.05f, 10f);
 
@@ -222,14 +221,16 @@ public class PlayerArm
         int by = (int)MathF.Floor(camera.Position.Y);
         int bz = (int)MathF.Floor(camera.Position.Z);
 
-        float skyLight = World.GetSkyLightGlobal(bx, by, bz) / (float)Chunk.MAX_LIGHT;
-        float blockLight = World.GetBlockLightGlobal(bx, by, bz) / (float)Chunk.MAX_LIGHT;
+        float skyLight = world.GetSkyLight(bx, by, bz) / (float)Chunk.MAX_LIGHT;
+        float blockLight = world.GetBlockLight(bx, by, bz) / (float)Chunk.MAX_LIGHT;
 
         if (heldStack != mDisplayedStack && heldStack != mPendingStack)
         {
             mPendingStack = heldStack;
             mEquipProgress = 0f;
         }
+
+        AdvanceEquip(deltaTime);
 
         var anim = ComputeFrameAnim();
 
@@ -238,9 +239,13 @@ public class PlayerArm
             var stack = mDisplayedStack.Value;
 
             if (stack.IsBlock)
-                RenderHeldBlock(stack.Block, proj, anim, skyLight, blockLight);
+            {
+                RenderHeldBlock(stack.Block, stack.Metadata, proj, anim, skyLight, blockLight);
+            }
             else
-                RenderHeldItem(stack, proj, anim, skyLight, blockLight);
+            {
+                RenderHeldItem(stack, proj, anim, skyLight, blockLight, camera.Pitch);
+            }
         }
         else
         {
@@ -250,36 +255,44 @@ public class PlayerArm
 
     private void RenderArm(Matrix4x4 proj, FrameAnim a, float skyLight, float blockLight)
     {
-        Entity._shader?.Use();
-        Entity._shader?.SetVector3("lightDir", Entity.LightDir);
-        Entity._shader?.SetFloat("ambientStrength", Entity.AmbientStrength);
-        Entity._shader?.SetFloat("sunlightLevel", Entity.SunlightLevel);
-        Entity._shader?.SetFloat("skyLight", skyLight);
-        Entity._shader?.SetFloat("blockLight", blockLight);
-        Entity._shader?.SetFloat("uHitFlash", 0f);
+        GlRenderBackend.Active.EntityShader.Use();
+        GlRenderBackend.Active.EntityShader.SetVector3("lightDir", Entity.LightDir);
+        GlRenderBackend.Active.EntityShader.SetFloat("ambientStrength", Entity.AmbientStrength);
+        GlRenderBackend.Active.EntityShader.SetFloat("sunlightLevel", Entity.SunlightLevel);
+        GlRenderBackend.Active.EntityShader.SetFloat("skyLight", skyLight);
+        GlRenderBackend.Active.EntityShader.SetFloat("blockLight", blockLight);
+        GlRenderBackend.Active.EntityShader.SetFloat("uHitFlash", 0f);
+        GlRenderBackend.Active.EntityShader.SetFloat("uHurt", 0f);
+        // The hand is at the camera, so never fogged; left unset it kept the last mob's fog and flashed
+        GlRenderBackend.Active.EntityShader.SetFloat("uFog", 0f);
 
+        // Flipped end over end so the hand reaches into view, then shifted back one arm width to its old spot
         Matrix4x4 transform =
-            Matrix4x4.CreateScale(ARM_SCALE)
-            * Matrix4x4.CreateRotationY(float.DegreesToRadians(180f))
+            Matrix4x4.CreateTranslation(-ArmCentre)
+            * Matrix4x4.CreateRotationZ(MathF.PI)
+            * Matrix4x4.CreateTranslation(ArmCentre)
+            * Matrix4x4.CreateTranslation(-0.0625f, 0f, -0.0625f)
+            * Matrix4x4.CreateScale(ARM_SCALE)
             * Matrix4x4.CreateRotationX(float.DegreesToRadians(-60f))
             * Matrix4x4.CreateRotationY(float.DegreesToRadians(10f))
-            * Matrix4x4.CreateTranslation(0.4f + a.BobX, -0.45f + a.SwingY - a.BobY, -0.3f + a.SwingZ)
+            * a.SwingTurn
+            * Matrix4x4.CreateTranslation(0.4f + a.BobX + a.SwingX, -0.45f + a.SwingY - a.BobY, -0.3f + a.SwingZ)
             * Matrix4x4.CreateRotationZ(float.DegreesToRadians(a.BobTilt));
 
-        Entity._shader?.SetMatrix4("mvp", transform * proj);
+        GlRenderBackend.Active.EntityShader.SetMatrix4("mvp", transform * proj);
         mArmModel.Texture.Use(TextureUnit.Texture0);
         GlContext.Gl.BindVertexArray(mArmModel.Vao);
         GlContext.Gl.DrawArrays(PrimitiveType.Triangles, 0, (uint)mArmModel.VertexCount);
     }
 
-    private void RenderHeldBlock(BlockType blockType, Matrix4x4 proj, FrameAnim a,
+    private void RenderHeldBlock(BlockType blockType, byte metadata, Matrix4x4 proj, FrameAnim a,
         float skyLight, float blockLight)
     {
-        var key = ItemStack.FromBlock(blockType);
+        var key = ItemStack.FromBlock(blockType, 1, metadata);
         if (mCachedStack != key)
         {
             mCachedStack = key;
-            mCachedMesh = BuildBlockMesh(BlockRegistry.Get(blockType));
+            mCachedMesh = BuildBlockMesh(BlockRegistry.Get(blockType), metadata);
         }
 
         var mesh = mCachedMesh!;
@@ -287,7 +300,8 @@ public class PlayerArm
         if (mesh.Length == 0)
             return;
 
-        var renderType = BlockRegistry.Get(blockType).RenderType;
+        var blockDef = BlockRegistry.Get(blockType);
+        var renderType = blockDef.RenderType;
         Matrix4x4 transform;
 
         if (renderType == RenderingType.Stair)
@@ -298,10 +312,11 @@ public class PlayerArm
                 * Matrix4x4.CreateRotationY(float.DegreesToRadians(135f))
                 * Matrix4x4.CreateRotationX(float.DegreesToRadians(-30f))
                 * Matrix4x4.CreateScale(BLOCK_SCALE)
-                * Matrix4x4.CreateTranslation(0.52f + a.BobX, -0.38f + a.SwingY - a.BobY, -0.75f + a.SwingZ)
+                * a.SwingTurn
+                * Matrix4x4.CreateTranslation(0.52f + a.BobX + a.SwingX, -0.38f + a.SwingY - a.BobY, -0.75f + a.SwingZ)
                 * Matrix4x4.CreateRotationZ(float.DegreesToRadians(a.BobTilt));
         }
-        else if (renderType == RenderingType.Cross || renderType == RenderingType.Torch)
+        else if (UsesThickSpriteInHand(blockDef) || blockDef.UsesItemAtlas)
         {
             transform =
                 Matrix4x4.CreateTranslation(-0.5f, -0.5f, 0f)
@@ -309,7 +324,8 @@ public class PlayerArm
                 * Matrix4x4.CreateRotationZ(float.DegreesToRadians(mDecoRotZ))
                 * Matrix4x4.CreateRotationX(float.DegreesToRadians(mDecoRotX))
                 * Matrix4x4.CreateRotationY(float.DegreesToRadians(mDecoRotY))
-                * Matrix4x4.CreateTranslation(mDecoTransX + a.BobX, mDecoTransY + a.SwingY - a.BobY,
+                * a.SwingTurn
+                * Matrix4x4.CreateTranslation(mDecoTransX + a.BobX + a.SwingX, mDecoTransY + a.SwingY - a.BobY,
                     mDecoTransZ + a.SwingZ)
                 * Matrix4x4.CreateRotationZ(float.DegreesToRadians(a.BobTilt));
         }
@@ -321,25 +337,37 @@ public class PlayerArm
                 * Matrix4x4.CreateRotationY(float.DegreesToRadians(mBlockRotY))
                 * Matrix4x4.CreateRotationX(float.DegreesToRadians(mBlockRotX))
                 * Matrix4x4.CreateScale(BLOCK_SCALE)
-                * Matrix4x4.CreateTranslation(mBlockTransX + a.BobX, mBlockTransY + a.SwingY - a.BobY,
+                * a.SwingTurn
+                * Matrix4x4.CreateTranslation(mBlockTransX + a.BobX + a.SwingX, mBlockTransY + a.SwingY - a.BobY,
                     mBlockTransZ + a.SwingZ)
                 * Matrix4x4.CreateRotationZ(float.DegreesToRadians(a.BobTilt));
         }
 
-        SetItemShader(transform * proj, Math.Max(skyLight, blockLight));
+        Vector3 tint = HeldBlockShape.Tint(blockType, metadata);
+
+        SetItemShader(transform * proj, HeldLight(skyLight, blockLight), tint);
         GlContext.Gl.Disable(EnableCap.CullFace);
-        mWorldTexture.Use(TextureUnit.Texture0);
+        (blockDef.UsesItemAtlas ? mItemTexture : mWorldTexture).Use(TextureUnit.Texture0);
         UploadAndDraw(mesh);
         GlContext.Gl.Enable(EnableCap.CullFace);
     }
 
     private void RenderHeldItem(ItemStack stack, Matrix4x4 proj, FrameAnim a,
-        float skyLight, float blockLight)
+        float skyLight, float blockLight, float cameraPitch)
     {
-        if (mCachedStack != stack)
+        if (stack.Item == ItemType.Map)
+        {
+            RenderHeldMap(stack, proj, a, skyLight, blockLight, cameraPitch);
+            return;
+        }
+
+        // The coords are part of the key: a fishing rod swaps its icon while the line is out without the stack changing
+        var itemCoords = ItemRegistry.Get(stack.Item).ItemCoords;
+        if (mCachedStack != stack || !mCachedItemCoords.Equals(itemCoords))
         {
             mCachedStack = stack;
-            mCachedMesh = BuildThickSpriteMesh(ItemRegistry.Get(stack.Item).ItemCoords, mItemAtlasAlpha,
+            mCachedItemCoords = itemCoords;
+            mCachedMesh = BuildThickSpriteMesh(itemCoords, mItemAtlasAlpha,
                 mItemAtlasTilePixels);
         }
 
@@ -363,21 +391,90 @@ public class PlayerArm
             * Matrix4x4.CreateRotationZ(float.DegreesToRadians(rz))
             * Matrix4x4.CreateRotationX(float.DegreesToRadians(rx))
             * Matrix4x4.CreateRotationY(float.DegreesToRadians(ry))
-            * Matrix4x4.CreateTranslation(tx + a.BobX, ty + a.SwingY - a.BobY, tz + a.SwingZ)
+            * a.SwingTurn
+            * Matrix4x4.CreateTranslation(tx + a.BobX + a.SwingX, ty + a.SwingY - a.BobY, tz + a.SwingZ)
             * Matrix4x4.CreateRotationZ(float.DegreesToRadians(a.BobTilt));
 
-        SetItemShader(transform * proj, Math.Max(skyLight, blockLight));
+        SetItemShader(transform * proj, HeldLight(skyLight, blockLight), stack.IconTint);
         GlContext.Gl.Disable(EnableCap.CullFace);
         mItemTexture.Use(TextureUnit.Texture0);
         UploadAndDraw(mesh);
         GlContext.Gl.Enable(EnableCap.CullFace);
     }
 
-    private void SetItemShader(Matrix4x4 mvp, float lightLevel)
+    private float[]? mMapMesh;
+    private float[]? mMarkerMesh;
+
+    /// <summary>Two flat quads: the border, scaled up slightly so it peeks out, then the live terrain on top</summary>
+    private void RenderHeldMap(ItemStack stack, Matrix4x4 proj, FrameAnim a, float skyLight, float blockLight, float cameraPitch)
+    {
+        mMapMesh ??= BuildFlatSpriteMesh(new TextureCoords() { TopLeft = Vector2.Zero, BottomRight = Vector2.One });
+
+        const float MAP_SCALE = 0.9f;
+        const float BORDER_SCALE = 1.12f;
+
+        float vanillaPitch = -cameraPitch;
+        float f8 = Math.Clamp(1f - vanillaPitch / 45f + 0.1f, 0f, 1f);
+        f8 = -MathF.Cos(f8 * MathF.PI) * 0.5f + 0.5f;
+        float mapTiltX = f8 * -85f;
+
+        Matrix4x4 BuildTransform(float scale) =>
+            Matrix4x4.CreateTranslation(-0.5f, -0.5f, 0f)
+            * Matrix4x4.CreateScale(scale)
+            * Matrix4x4.CreateRotationX(float.DegreesToRadians(mapTiltX))
+            * Matrix4x4.CreateTranslation(0f + a.BobX, -0.35f + a.SwingY - a.BobY, -1.15f + a.SwingZ)
+            * Matrix4x4.CreateRotationZ(float.DegreesToRadians(a.BobTilt));
+
+        float light = HeldLight(skyLight, blockLight);
+        var item = (ItemMap)ItemRegistry.Get(stack.Item);
+
+        GlContext.Gl.Disable(EnableCap.CullFace);
+        GlContext.Gl.Disable(EnableCap.DepthTest);
+
+        if (item.GetBackground() is TextureHandle bgTh)
+        {
+            SetItemShader(BuildTransform(MAP_SCALE * BORDER_SCALE) * proj, light);
+            bgTh.Texture.Use(TextureUnit.Texture0);
+            UploadAndDraw(mMapMesh);
+        }
+
+        if (item.GetTexture(stack) is TextureHandle terrainTh)
+        {
+            SetItemShader(BuildTransform(MAP_SCALE) * proj, light);
+            terrainTh.Texture.Use(TextureUnit.Texture0);
+            UploadAndDraw(mMapMesh);
+            
+            const float MARKER_SIZE = 8f / MapData.SIZE;
+            int tick = (int)(Environment.TickCount64 / 50);
+            if (stack.ExtraData != 0 && item.GetIcons() is TextureHandle iconTh &&
+                ItemMap.PlayerMarker(MapRegistry.Get(stack.ExtraData), ItemMap.DimensionOf(mWorld), mCamera.Position,
+                    mCamera.Front, tick) is { } marker)
+            {
+                mMarkerMesh ??= BuildFlatSpriteMesh(new TextureCoords()
+                    { TopLeft = new Vector2(0f, 0.75f), BottomRight = new Vector2(0.25f, 1f) });
+
+                var place = Matrix4x4.CreateTranslation(-0.5f, -0.5f, 0f) * Matrix4x4.CreateScale(MARKER_SIZE) *
+                            Matrix4x4.CreateRotationZ(marker.Angle) * Matrix4x4.CreateTranslation(marker.U, marker.V, 0f);
+                SetItemShader(place * BuildTransform(MAP_SCALE) * proj, light);
+                iconTh.Texture.Use(TextureUnit.Texture0);
+                UploadAndDraw(mMarkerMesh);
+            }
+
+        }
+
+        GlContext.Gl.Enable(EnableCap.DepthTest);
+        GlContext.Gl.Enable(EnableCap.CullFace);
+    }
+
+    private static float HeldLight(float skyLight, float blockLight) =>
+        Math.Max(MathF.Max(skyLight - (1f - Entity.SunlightLevel), 0f), blockLight);
+
+    private void SetItemShader(Matrix4x4 mvp, float lightLevel, Vector3? tint = null)
     {
         mShader.Use();
         mShader.SetInt("tex", 0);
         mShader.SetFloat("lightLevel", lightLevel);
+        mShader.SetVector3("uTint", tint ?? Vector3.One);
         mShader.SetMatrix4("mvp", mvp);
     }
 
@@ -391,18 +488,27 @@ public class PlayerArm
         gl.BindVertexArray(0);
     }
 
-    // Mesh building
-
-    private float[] BuildBlockMesh(Block block)
+    private float[] BuildBlockMesh(Block block, byte metadata)
     {
+        if (block.UsesItemAtlas)
+            return BuildThickSpriteMesh(block.ItemIconTextureCoords, mItemAtlasAlpha, mItemAtlasTilePixels);
+
         var min = block.BoundsMin;
         var max = block.BoundsMax;
         var verts = new List<float>();
 
-        if (block.RenderType == RenderingType.Normal || block.RenderType == RenderingType.Slab)
+        if (block.Type == BlockType.Cactus)
         {
-            AddBox(verts, min, max, block.TopTextureCoords, block.BottomTextureCoords, block.FrontTextureCoords,
-                block.BackTextureCoords, block.RightTextureCoords, block.LeftTextureCoords);
+            foreach (var (faces, fMin, fMax) in HeldBlockShape.CactusFaces)
+                AddBox(verts, fMin, fMax, block.TopTextureCoords, block.BottomTextureCoords, block.FrontTextureCoords,
+                    block.BackTextureCoords, block.RightTextureCoords, block.LeftTextureCoords, faces);
+            return verts.ToArray();
+        }
+
+        if (HeldBlockShape.IsBoxShaped(block))
+        {
+            var f = HeldBlockShape.FaceTextures(block, metadata);
+            AddBox(verts, min, max, f.Top, f.Bottom, f.Front, f.Back, f.Right, f.Left);
 
             return verts.ToArray();
         }
@@ -426,11 +532,23 @@ public class PlayerArm
             return verts.ToArray();
         }
 
-        if (block.RenderType == RenderingType.Cross || block.RenderType == RenderingType.Torch)
-            return BuildThickSpriteMesh(block.InventoryTextureCoords, mWorldAtlasAlpha, mWorldAtlasTilePixels);
+        if (block.Type == BlockType.Fence)
+        {
+            AddFenceBoxes(verts);
+            return verts.ToArray();
+        }
 
-        return BuildFlatSpriteMesh(block.InventoryTextureCoords);
+        if (UsesThickSpriteInHand(block))
+            return BuildThickSpriteMesh(block.GetIconTexture(metadata), mWorldAtlasAlpha, mWorldAtlasTilePixels);
+
+        return BuildFlatSpriteMesh(block.GetIconTexture(metadata));
     }
+
+    /// <summary>Shared by the mesh choice and the hand transform, so both always agree on which blocks are thick sprites</summary>
+    private static bool UsesThickSpriteInHand(Block block) =>
+        block.RenderType == RenderingType.Cross || block.RenderType == RenderingType.Torch
+        || block.Type is BlockType.Lever or BlockType.Ladder or BlockType.Trapdoor
+            or BlockType.Rail or BlockType.PoweredRail or BlockType.DetectorRail;
 
     private float[] BuildThickSpriteMesh(TextureCoords tileTex, byte[,] atlasAlpha, int tilePixels)
     {
@@ -474,17 +592,25 @@ public class PlayerArm
                     new Vector3(x1, y1, z0), uMid, vMid, SHADE_BACK);
 
                 if (!hasLeft)
+                {
                     AddThickQuad(verts, new Vector3(x0, y0, z0), new Vector3(x0, y0, z1), new Vector3(x0, y1, z1),
                         new Vector3(x0, y1, z0), uMid, vMid, SHADE_LEFT);
+                }
                 if (!hasRight)
+                {
                     AddThickQuad(verts, new Vector3(x1, y0, z1), new Vector3(x1, y0, z0), new Vector3(x1, y1, z0),
                         new Vector3(x1, y1, z1), uMid, vMid, SHADE_RIGHT);
+                }
                 if (!hasBottom)
+                {
                     AddThickQuad(verts, new Vector3(x0, y0, z1), new Vector3(x1, y0, z1), new Vector3(x1, y0, z0),
                         new Vector3(x0, y0, z0), uMid, vMid, SHADE_BOTTOM);
+                }
                 if (!hasTop)
+                {
                     AddThickQuad(verts, new Vector3(x0, y1, z0), new Vector3(x1, y1, z0), new Vector3(x1, y1, z1),
                         new Vector3(x0, y1, z1), uMid, vMid, SHADE_TOP);
+                }
             }
         }
 
@@ -507,35 +633,77 @@ public class PlayerArm
         return verts.ToArray();
     }
 
-    // Mesh helpers
+    private static void AddFenceBoxes(List<float> verts)
+    {
+        var postTex = UvHelper.FromPartialTile(4, 2, 0, 0, 4, 4);
+        var railTex = UvHelper.FromPartialTile(4, 2, 0, 4, 6, 2);
+
+        const float PX0 = 6f / 16f, PX1 = 10f / 16f, RAIL_H = 2f / 16f;
+
+        AddBox(verts, new Vector3(PX0, 0f, PX0), new Vector3(PX1, 1f, PX1),
+            postTex, postTex, postTex, postTex, postTex, postTex);
+
+        AddBox(verts, new Vector3(PX1, 6f / 16f, PX0), new Vector3(1f, 6f / 16f + RAIL_H, PX1),
+            railTex, railTex, railTex, railTex, railTex, railTex);
+        AddBox(verts, new Vector3(PX1, 12f / 16f, PX0), new Vector3(1f, 12f / 16f + RAIL_H, PX1),
+            railTex, railTex, railTex, railTex, railTex, railTex);
+
+        AddBox(verts, new Vector3(PX0, 6f / 16f, PX1), new Vector3(PX1, 6f / 16f + RAIL_H, 1f),
+            railTex, railTex, railTex, railTex, railTex, railTex);
+        AddBox(verts, new Vector3(PX0, 12f / 16f, PX1), new Vector3(PX1, 12f / 16f + RAIL_H, 1f),
+            railTex, railTex, railTex, railTex, railTex, railTex);
+    }
 
     private static void AddBox(List<float> verts, Vector3 min, Vector3 max, TextureCoords top, TextureCoords bottom,
-        TextureCoords front, TextureCoords back, TextureCoords right, TextureCoords left)
+        TextureCoords front, TextureCoords back, TextureCoords right, TextureCoords left, int faces = HeldBlockShape.ALL)
     {
-        AddQuad(verts,
-            new Vector3(min.X, max.Y, min.Z), new Vector3(max.X, max.Y, min.Z),
-            new Vector3(max.X, max.Y, max.Z), new Vector3(min.X, max.Y, max.Z),
-            top, SHADE_TOP);
-        AddQuad(verts,
-            new Vector3(min.X, min.Y, max.Z), new Vector3(max.X, min.Y, max.Z),
-            new Vector3(max.X, min.Y, min.Z), new Vector3(min.X, min.Y, min.Z),
-            bottom, SHADE_BOTTOM);
-        AddQuad(verts,
-            new Vector3(min.X, min.Y, max.Z), new Vector3(min.X, max.Y, max.Z),
-            new Vector3(max.X, max.Y, max.Z), new Vector3(max.X, min.Y, max.Z),
-            front, SHADE_FRONT);
-        AddQuad(verts,
-            new Vector3(max.X, min.Y, min.Z), new Vector3(max.X, max.Y, min.Z),
-            new Vector3(min.X, max.Y, min.Z), new Vector3(min.X, min.Y, min.Z),
-            back, SHADE_BACK);
-        AddQuad(verts,
-            new Vector3(max.X, min.Y, max.Z), new Vector3(max.X, max.Y, max.Z),
-            new Vector3(max.X, max.Y, min.Z), new Vector3(max.X, min.Y, min.Z),
-            right, SHADE_RIGHT);
-        AddQuad(verts,
-            new Vector3(min.X, min.Y, min.Z), new Vector3(min.X, max.Y, min.Z),
-            new Vector3(min.X, max.Y, max.Z), new Vector3(min.X, min.Y, max.Z),
-            left, SHADE_LEFT);
+        if ((faces & HeldBlockShape.TOP) != 0)
+        {
+            AddQuad(verts,
+                new Vector3(min.X, max.Y, min.Z), new Vector3(max.X, max.Y, min.Z),
+                new Vector3(max.X, max.Y, max.Z), new Vector3(min.X, max.Y, max.Z),
+                top, SHADE_TOP);
+        }
+
+        if ((faces & HeldBlockShape.BOTTOM) != 0)
+        {
+            AddQuad(verts,
+                new Vector3(min.X, min.Y, max.Z), new Vector3(max.X, min.Y, max.Z),
+                new Vector3(max.X, min.Y, min.Z), new Vector3(min.X, min.Y, min.Z),
+                bottom, SHADE_BOTTOM);
+        }
+
+        if ((faces & HeldBlockShape.FRONT) != 0)
+        {
+            AddQuad(verts,
+                new Vector3(min.X, min.Y, max.Z), new Vector3(min.X, max.Y, max.Z),
+                new Vector3(max.X, max.Y, max.Z), new Vector3(max.X, min.Y, max.Z),
+                front, SHADE_FRONT);
+        }
+
+        if ((faces & HeldBlockShape.BACK) != 0)
+        {
+            AddQuad(verts,
+                new Vector3(max.X, min.Y, min.Z), new Vector3(max.X, max.Y, min.Z),
+                new Vector3(min.X, max.Y, min.Z), new Vector3(min.X, min.Y, min.Z),
+                back, SHADE_BACK);
+        }
+
+        if ((faces & HeldBlockShape.RIGHT) != 0)
+        {
+            AddQuad(verts,
+                new Vector3(max.X, min.Y, max.Z), new Vector3(max.X, max.Y, max.Z),
+                new Vector3(max.X, max.Y, min.Z), new Vector3(max.X, min.Y, min.Z),
+                right, SHADE_RIGHT);
+        }
+
+        if ((faces & HeldBlockShape.LEFT) != 0)
+        {
+            AddQuad(verts,
+                new Vector3(min.X, min.Y, min.Z), new Vector3(min.X, max.Y, min.Z),
+                new Vector3(min.X, max.Y, max.Z), new Vector3(min.X, min.Y, max.Z),
+                left, SHADE_LEFT);
+        }
     }
 
     private static void AddQuad(List<float> verts, Vector3 v0, Vector3 v1, Vector3 v2, Vector3 v3, TextureCoords tex,
@@ -573,16 +741,4 @@ public class PlayerArm
         verts.Add(shade);
     }
 
-    private static byte[,] LoadAlphaFlipped(ImageResult img)
-    {
-        var alpha = new byte[img.Width, img.Height];
-        for (int row = 0; row < img.Height; row++)
-        for (int col = 0; col < img.Width; col++)
-        {
-            int glRow = img.Height - 1 - row;
-            alpha[col, glRow] = img.Data[(row * img.Width + col) * 4 + 3];
-        }
-
-        return alpha;
-    }
 }

@@ -1,214 +1,178 @@
-// Furnace screen, input + fuel + output slots with progress bars, plus player inventory | DA | 3/1/26
-
 using System.Numerics;
 using ImGuiNET;
-using VoxelEngine.BlockEntities;
-using VoxelEngine.Core;
-using VoxelEngine.GameEntity;
-using VoxelEngine.Items;
-using VoxelEngine.Rendering;
-using VoxelEngine.Terrain;
+using DCI.BlockEntities;
+using DCI.Core;
+using DCI.GameEntity;
+using DCI.Items;
+using DCI.Net;
+using DCI.Rendering;
+using DCI.Terrain;
 
-namespace VoxelEngine.UI;
+namespace DCI.UI;
 
-/// <summary>
-/// Furnace block-entity UI: input + fuel slots feeding a smelt recipe (via
-/// <see cref="SmeltRegistry"/>) into an output slot, with a flame meter (fuel burn
-/// time remaining) and a progress arrow (smelt progress), plus the shared player
-/// inventory/hotbar. Actual smelting/burning ticks happen in <see cref="FurnaceData"/>
-/// elsewhere; this class only reads that state to draw it and handles slot clicks.
-/// </summary>
-public class FurnaceScreen : InventoryScreenBase
+/// <summary>Furnace UI: input, fuel and output slots with flame and progress meters; FurnaceData does the smelting.</summary>
+public class FurnaceScreen : InventoryScreenBase, IGameScreen
 {
-    // Properties (not cached static readonly fields) so these track UIHelper.UI_SCALE live
-    // if the player changes UI scaling in the options menu mid-session.
-    private static float ARROW_W => 32f * UIHelper.UI_SCALE;
-    private static float FLAME_H => 14f * UIHelper.UI_SCALE;
-    private static float INNER_GAP => 8f * UIHelper.UI_SCALE;
-
-    // Furnace area: [Input] gap [Arrow] gap [Output]
-    //               [Flame]
-    //               [Fuel ]
-    private static float FURNACE_AREA_W => SLOT_SIZE + INNER_GAP + ARROW_W + INNER_GAP + SLOT_SIZE;
-    private static float INV_W => COLS * SLOT_SIZE;
-    private static float PANEL_W => INV_W + PADDING * 2;
-    private static float FURNACE_BLOCK_H => SLOT_SIZE * 2 + FLAME_H + INNER_GAP * 2;
-    private static float INV_BLOCK_H => (MAIN_ROWS + 1) * SLOT_SIZE + SECTION_GAP;
-    private static float PANEL_H => FURNACE_BLOCK_H + SECTION_GAP + INV_BLOCK_H + PADDING * 2;
-
-    private static readonly uint ColorFlame = ImGui.ColorConvertFloat4ToU32(new Vector4(1f, 0.5f, 0.1f, 0.85f));
-    private static readonly uint ColorArrow = ImGui.ColorConvertFloat4ToU32(new Vector4(0.6f, 0.9f, 0.6f, 0.90f));
+    private const int FLAME_W = 14, FLAME_H = 15;
+    private const int ARROW_W = 24, ARROW_H = 17;
+    /// <summary>The arrow's first row shares the flame's last row, so left of its head the arrow starts a row lower</summary>
+    private const int ARROW_HEAD_X = 14;
 
     private FurnaceData mFurnace = null!;
 
-    public FurnaceScreen(BlockIconRenderer iconRenderer, Texture itemTexture)
-        : base(iconRenderer, itemTexture)
+    protected override WindowKind Kind => WindowKind.Furnace;
+
+    /// <summary>Slot order: input, fuel, output (see WindowLayout)</summary>
+    protected override ItemStack? LocalContainerSlot(int index) => index switch
+    {
+        0 => mFurnace.InputSlot,
+        1 => mFurnace.FuelSlot,
+        _ => mFurnace.OutputSlot,
+    };
+
+    protected override void SetLocalContainerSlot(int index, ItemStack? stack)
+    {
+        switch (index)
+        {
+            case 0: mFurnace.InputSlot = stack; break;
+            case 1: mFurnace.FuelSlot = stack; break;
+            default: mFurnace.OutputSlot = stack; break;
+        }
+    }
+
+    protected override void ClickLocalContainerSlot(int index, bool rightClick)
+    {
+        switch (index)
+        {
+            case 0:
+                if (rightClick)
+                {
+                    HandleFurnaceSlotRight(ref mFurnace.InputSlot);
+                }
+                else
+                {
+                    HandleFurnaceSlotLeft(ref mFurnace.InputSlot);
+                }
+                break;
+            case 1:
+                if (rightClick)
+                {
+                    HandleFurnaceSlotRight(ref mFurnace.FuelSlot);
+                }
+                else
+                {
+                    HandleFurnaceSlotLeft(ref mFurnace.FuelSlot);
+                }
+                break;
+            default:
+                HandleOutputClick();
+                break;
+        }
+    }
+
+    public FurnaceScreen(Game game, BlockIconRenderer iconRenderer, Texture itemTexture)
+        : base(game, iconRenderer, itemTexture)
     {
     }
 
     public void SetFurnace(FurnaceData furnace) => mFurnace = furnace;
 
-    public void OnClose() => ReturnCursorToInventory();
+    public void OnClose() => CloseScreen();
 
     public void Render()
     {
-        var inv = Game.Instance.PlayerInventory;
+        var inv = mGame.PlayerInventory;
 
-        if (inv == null || mFurnace == null)
+        if (inv == null || (!IsNetworked && mFurnace == null))
             return;
 
         var io = ImGui.GetIO();
         var drawList = ImGui.GetBackgroundDrawList();
-        var displaySize = io.DisplaySize;
 
-        float panelX = (displaySize.X - PANEL_W) / 2f;
-        float panelY = (displaySize.Y - PANEL_H) / 2f;
-        float contentX = panelX + PADDING;
+        var o = GuiTextures.Centered(176, 166);
+        GuiTextures.Draw(drawList, GuiTextures.Furnace, 0, 0, 176, 166, o.X, o.Y);
+        float contentX = Tx(o, 7);
+        float inputX = Tx(o, 55), inputY = Ty(o, 16);
+        float fuelX = Tx(o, 55), fuelY = Ty(o, 52);
+        // The big output slot starts at 111, 30; an 18 texel box here centres the item in it
+        float outputX = Tx(o, 115), outputY = Ty(o, 34);
+        float invY = Ty(o, 83), hotbarY = Ty(o, 141);
 
-        float furnaceAreaX = contentX + (INV_W - FURNACE_AREA_W) / 2f;
-        float furnaceAreaY = panelY + PADDING;
-
-        float inputX = furnaceAreaX;
-        float inputY = furnaceAreaY;
-        float fuelX = furnaceAreaX;
-        float flameBotY = furnaceAreaY + SLOT_SIZE + INNER_GAP + FLAME_H;
-        float fuelY = flameBotY + INNER_GAP;
-        float arrowX = furnaceAreaX + SLOT_SIZE + INNER_GAP;
-        float arrowY = inputY;
-        float outputX = arrowX + ARROW_W + INNER_GAP;
-        float outputY = inputY;
-
-        float invY = panelY + PADDING + FURNACE_BLOCK_H + SECTION_GAP;
-        float hotbarY = invY + MAIN_ROWS * SLOT_SIZE + SECTION_GAP;
-
-        drawList.AddRectFilled(
-            new Vector2(panelX, panelY),
-            new Vector2(panelX + PANEL_W, panelY + PANEL_H),
-            ColorBg, 6f);
-
-        DrawSlot(drawList, mFurnace.InputSlot, inputX, inputY);
-        DrawSlot(drawList, mFurnace.FuelSlot, fuelX, fuelY);
+        DrawSlot(drawList, ContainerSlot(0), inputX, inputY, composite: 0);
+        DrawSlot(drawList, ContainerSlot(1), fuelX, fuelY, composite: 1);
         DrawOutputSlot(drawList, outputX, outputY);
-        DrawFlame(drawList, fuelX, flameBotY);
-        DrawArrow(drawList, arrowX, arrowY);
+        DrawFlame(drawList, o);
+        DrawArrow(drawList, o);
 
         DrawPlayerInventory(drawList, inv, contentX, invY, hotbarY);
 
         var mousePos = io.MousePos;
 
-        if (HitsSlot(mousePos, inputX, inputY))
+        int hoveredContainer = HitsSlot(mousePos, inputX, inputY) ? 0
+            : HitsSlot(mousePos, fuelX, fuelY) ? 1
+            : HitsSlot(mousePos, outputX, outputY) ? 2
+            : -1;
+
+        if (hoveredContainer >= 0 && ContainerSlot(hoveredContainer) is { } containerStack)
         {
-            if (mFurnace.InputSlot.HasValue)
-                DrawTooltip(drawList, mousePos, GetName(mFurnace.InputSlot.Value));
-
-            if (ImGui.IsMouseClicked(ImGuiMouseButton.Left))
-                HandleFurnaceSlotLeft(ref mFurnace.InputSlot);
-
-            if (ImGui.IsMouseClicked(ImGuiMouseButton.Right))
-                HandleFurnaceSlotRight(ref mFurnace.InputSlot);
-        }
-
-        if (HitsSlot(mousePos, fuelX, fuelY))
-        {
-            if (mFurnace.FuelSlot.HasValue)
-                DrawTooltip(drawList, mousePos, GetName(mFurnace.FuelSlot.Value));
-
-            if (ImGui.IsMouseClicked(ImGuiMouseButton.Left))
-                HandleFurnaceSlotLeft(ref mFurnace.FuelSlot);
-
-            if (ImGui.IsMouseClicked(ImGuiMouseButton.Right))
-                HandleFurnaceSlotRight(ref mFurnace.FuelSlot);
-        }
-
-        if (HitsSlot(mousePos, outputX, outputY))
-        {
-            if (mFurnace.OutputSlot.HasValue)
-                DrawTooltip(drawList, mousePos, GetName(mFurnace.OutputSlot.Value));
-
-            if (ImGui.IsMouseClicked(ImGuiMouseButton.Left))
-                HandleOutputClick();
+            DrawTooltip(drawList, mousePos, containerStack);
         }
 
         int hoveredSlot = GetInvSlotAtMouse(mousePos, contentX, invY, hotbarY);
         if (hoveredSlot >= 0)
         {
-            var stack = inv.GetSlot(hoveredSlot);
+            var stack = InventorySlot(inv, hoveredSlot);
             if (stack.HasValue)
-                DrawTooltip(drawList, mousePos, GetName(stack.Value));
-            if (ImGui.IsMouseClicked(ImGuiMouseButton.Left))
-                HandleInvSlotLeft(inv, hoveredSlot);
-
-            if (ImGui.IsMouseClicked(ImGuiMouseButton.Right))
-                HandleInvSlotRight(inv, hoveredSlot);
+            {
+                DrawTooltip(drawList, mousePos, stack.Value);
+            }
         }
+
+        ProcessSlotMouse(inv, hoveredContainer >= 0 ? hoveredContainer : InventoryToComposite(hoveredSlot));
 
         DrawCursorStack(drawList, mousePos);
     }
 
-    private void DrawOutputSlot(ImDrawListPtr drawList, float sx, float sy)
-    {
-        var min = new Vector2(sx, sy);
-        var max = new Vector2(sx + SLOT_SIZE, sy + SLOT_SIZE);
-        drawList.AddRectFilled(min, max, ColorSlot);
-        drawList.AddRect(min, max, mFurnace.OutputSlot.HasValue ? ColorBorderSel : ColorBorder);
+    private void DrawOutputSlot(ImDrawListPtr drawList, float sx, float sy) =>
+        DrawSlot(drawList, ContainerSlot(2), sx, sy, composite: 2);
 
-        if (!mFurnace.OutputSlot.HasValue)
+    private void DrawFlame(ImDrawListPtr drawList, Vector2 o)
+    {
+        var windows = mGame.Windows;
+
+        (int remaining, int fuelMax) = IsNetworked
+            ? (windows.BurnTime, (int)windows.BurnMax)
+            : (mFurnace.BurnTimeRemaining, mFurnace.CurrentFuelMax);
+
+        if (remaining <= 0 || fuelMax <= 0)
             return;
 
-        var stack = mFurnace.OutputSlot.Value;
-        DrawItem(drawList, stack, sx + ITEM_PADDING, sy + ITEM_PADDING, ITEM_SIZE);
-        DrawCount(drawList, stack.Count, sx, sy);
+        int h = Math.Min(FLAME_H, (int)MathF.Ceiling((float)FLAME_H * remaining / fuelMax));
+        GuiTextures.Draw(drawList, GuiTextures.Furnace, 176, FLAME_H - h, FLAME_W, h, Tx(o, 56), Ty(o, 36 + FLAME_H - h));
     }
 
-    // Vertical meter, fills bottom-up as fuel burns down (CurrentFuelMax is the burn
-    // time of whatever fuel item is currently lit, not a constant).
-    private void DrawFlame(ImDrawListPtr drawList, float sx, float flameBotY)
+    /// <summary>The lit arrow over the empty one, revealed left to right as the item smelts; looks the recipe up every frame, since the input can change</summary>
+    private void DrawArrow(ImDrawListPtr drawList, Vector2 o)
     {
-        float flameFrac = mFurnace.CurrentFuelMax > 0
-            ? (float)mFurnace.BurnTimeRemaining / mFurnace.CurrentFuelMax
-            : 0f;
-        float filledH = FLAME_H * flameFrac;
+        var recipe = SmeltRegistry.FindMatch(ContainerSlot(0));
+        int smeltProgress = IsNetworked ? mGame.Windows.CookProgress : mFurnace.SmeltProgress;
 
-        drawList.AddRectFilled(
-            new Vector2(sx, flameBotY - FLAME_H),
-            new Vector2(sx + SLOT_SIZE, flameBotY),
-            ColorSlot);
-
-        if (filledH > 0)
-            drawList.AddRectFilled(
-                new Vector2(sx, flameBotY - filledH),
-                new Vector2(sx + SLOT_SIZE, flameBotY),
-                ColorFlame);
-
-        drawList.AddText(new Vector2(sx + SLOT_SIZE / 2f - 4f, flameBotY - FLAME_H - 1f), ColorWhite, "^");
-    }
-
-    // Horizontal meter, fills left-to-right as SmeltProgress advances toward the
-    // matched recipe's total tick count. Re-looks-up the recipe each frame since
-    // the input slot can change.
-    private void DrawArrow(ImDrawListPtr drawList, float arrowX, float arrowY)
-    {
-        var recipe = SmeltRegistry.FindMatch(mFurnace.InputSlot);
         float progress = (recipe != null && recipe.TicksToSmelt > 0)
-            ? (float)mFurnace.SmeltProgress / recipe.TicksToSmelt
+            ? Math.Clamp((float)smeltProgress / recipe.TicksToSmelt, 0f, 1f)
             : 0f;
 
-        float centreY = arrowY + SLOT_SIZE / 2f;
-        float filledW = ARROW_W * progress;
+        int w = (int)(ARROW_W * progress);
+        if (w <= 0)
+            return;
 
-        drawList.AddRectFilled(
-            new Vector2(arrowX, centreY - 5f),
-            new Vector2(arrowX + ARROW_W, centreY + 5f),
-            ColorSlot);
-
-        if (filledW > 0)
-            drawList.AddRectFilled(
-                new Vector2(arrowX, centreY - 5f),
-                new Vector2(arrowX + filledW, centreY + 5f),
-                ColorArrow);
-
-        drawList.AddText(
-            new Vector2(arrowX + 6f, centreY - ImGui.GetTextLineHeight() / 2f), ColorWhite, "=>");
+        // The shaft skips the sprite's shared first row; the head keeps it
+        int shaft = Math.Min(w, ARROW_HEAD_X);
+        GuiTextures.Draw(drawList, GuiTextures.Furnace, 176, 15, shaft, ARROW_H - 1, Tx(o, 79), Ty(o, 35));
+        if (w > ARROW_HEAD_X)
+        {
+            GuiTextures.Draw(drawList, GuiTextures.Furnace, 176 + ARROW_HEAD_X, 14, w - ARROW_HEAD_X, ARROW_H,
+                Tx(o, 79 + ARROW_HEAD_X), Ty(o, 34));
+        }
     }
 
     private void HandleFurnaceSlotLeft(ref ItemStack? slot)

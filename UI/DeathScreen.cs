@@ -1,24 +1,25 @@
-// Death screen, shown when the player's health reaches zero. | DA | 3/3/26
-
 using ImGuiNET;
 using System;
 using System.Numerics;
-using VoxelEngine.Core;
+using DCI.Core;
 
-namespace VoxelEngine.UI;
+namespace DCI.UI;
 
-/// <summary>
-/// Fullscreen "You Died!" overlay shown when the player's health hits zero
-/// (<c>GameState.Died</c>). Offers a single "Main Menu" button to bail out of the run;
-/// <c>Game.cs</c> subscribes to <see cref="OnReturnToMainMenu"/> to drive the actual
-/// state transition and any respawn/save cleanup.
-/// </summary>
+/// <summary>Fullscreen "You Died!" overlay shown when the player's health hits zero (<c>GameState.Died</c>).</summary>
 public class DeathScreen
 {
-    /// <summary>Raised when the player clicks "Main Menu"; Game.cs handles the actual state change.</summary>
+    private static readonly uint RedTop = ImGui.ColorConvertFloat4ToU32(new Vector4(0.38f, 0f, 0f, 0.4f));
+    private static readonly uint RedBottom = ImGui.ColorConvertFloat4ToU32(new Vector4(0.63f, 0.19f, 0.19f, 0.65f));
+
+    private readonly Game mGame;
+
+    public DeathScreen(Game game) => mGame = game;
+
     public event Action OnReturnToMainMenu;
 
-    /// <summary>Draws the fullscreen death overlay and handles the Main Menu button click. Called once per frame while dead.</summary>
+    public event Action? OnRespawn;
+
+    /// <summary>Draws the fullscreen death overlay; called once per frame while dead.</summary>
     public void Render()
     {
         var io = ImGui.GetIO();
@@ -36,35 +37,57 @@ public class DeathScreen
                                        ImGuiWindowFlags.NoBringToFrontOnFocus |
                                        ImGuiWindowFlags.NoFocusOnAppearing;
 
-        ImGui.PushStyleColor(ImGuiCol.WindowBg, new Vector4(0.0f, 0.0f, 0.0f, 0.75f));
+        // Clear, so the red gradient below is all that covers the world
+        ImGui.PushStyleColor(ImGuiCol.WindowBg, Vector4.Zero);
 
         ImGui.Begin("DeathScreen", windowFlags);
+
+        var winPos = ImGui.GetWindowPos();
+        ImGui.GetWindowDrawList().AddRectFilledMultiColor(winPos, winPos + ImGui.GetWindowSize(),
+            RedTop, RedTop, RedBottom, RedBottom);
 
         var windowSize = ImGui.GetWindowSize();
         var centerX = windowSize.X * 0.5f;
         var centerY = windowSize.Y * 0.5f;
 
-        // Title (positioned above screen center; button block below fills the rest of the layout)
         var titleText = "You Died!";
-        ImGui.PushFont(ImGuiController.fontLarge);
+        ImGui.PushFont(ImGuiController.FontLarge);
 
         var titleSize = ImGui.CalcTextSize(titleText);
         ImGui.SetCursorPos(new Vector2(centerX - titleSize.X * 0.5f, centerY - 80f));
-        ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(0.9f, 0.1f, 0.1f, 1.0f));
+        // White, since red text would vanish into the red screen
+        ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(1f, 1f, 1f, 1.0f));
         ImGui.Text(titleText);
         ImGui.PopStyleColor();
 
         ImGui.PopFont();
 
-        // Main Menu button - plays a click SFX and fires the event; Game.cs does the actual
-        // state transition (e.g. tearing down the world, showing MainMenuScreen).
+        // Beta's line; there every mob's score value is 0, so here it counts the mobs killed this life
+        string scoreText = $"Score: {mGame.GetPlayer?.Score ?? 0}";
+        var scoreSize = ImGui.CalcTextSize(scoreText);
+        ImGui.SetCursorPos(new Vector2(centerX - scoreSize.X * 0.5f, centerY - 30f));
+        ImGui.Text(scoreText);
+
         var buttonWidth = 180f;
         var buttonHeight = 44f;
-        ImGui.SetCursorPos(new Vector2(centerX - buttonWidth * 0.5f, centerY + 20f));
+        float buttonY = centerY + 20f;
 
-        if (ImGui.Button("Main Menu", new Vector2(buttonWidth, buttonHeight)))
+        ImGui.SetCursorPos(new Vector2(centerX - buttonWidth * 0.5f, buttonY));
+
+        if (GuiTextures.Button("Respawn", new Vector2(buttonWidth, buttonHeight)))
         {
-            Game.Instance.AudioManager.PlayAudio("Resources/Audio/UI/Click1.ogg", Game.Instance.AudioManager.SfxVol,
+            mGame.AudioManager.PlayAudio("Resources/Audio/UI/Click1.ogg",
+                mGame.AudioManager.SfxVol, false);
+            OnRespawn?.Invoke();
+        }
+
+        buttonY += buttonHeight + 12f;
+
+        ImGui.SetCursorPos(new Vector2(centerX - buttonWidth * 0.5f, buttonY));
+
+        if (GuiTextures.Button("Main Menu", new Vector2(buttonWidth, buttonHeight)))
+        {
+            mGame.AudioManager.PlayAudio("Resources/Audio/UI/Click1.ogg", mGame.AudioManager.SfxVol,
                 false);
             OnReturnToMainMenu?.Invoke();
         }

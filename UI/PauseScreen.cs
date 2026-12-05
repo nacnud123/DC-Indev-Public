@@ -1,25 +1,33 @@
-﻿// Main pause menu screen class, holds stuff related to rendering the pause menu. | DA | 2/5/26
-using ImGuiNET;
+﻿using ImGuiNET;
 using System;
 using System.Numerics;
-using VoxelEngine.Core;
+using DCI.Core;
 
-namespace VoxelEngine.UI;
-/// <summary>
-/// Semi-transparent pause overlay shown over the frozen game world (<c>GameState.Paused</c>).
-/// Presents Resume/Save/Quit buttons; Game.cs subscribes to the events below to actually
-/// perform the state transitions, save, or application exit.
-/// </summary>
+namespace DCI.UI;
+/// <summary>See through pause overlay over the frozen world.</summary>
 public class PauseScreen
 {
-    /// <summary>Raised when "Quit" is clicked; Game.cs handles exiting to the main menu / app.</summary>
-    public event Action OnPauseQuitGame;
-    /// <summary>Raised when "Resume Game" is clicked; Game.cs unpauses and hides this screen.</summary>
-    public event Action OnResumeGame;
-    /// <summary>Raised when "Save Game" is clicked; Game.cs writes the world/player state to disk.</summary>
-    public event Action OnSaveGame;
+    private readonly Game mGame;
 
-    /// <summary>Draws the pause overlay and the three action buttons. Called once per frame while paused.</summary>
+    public PauseScreen(Game game) => mGame = game;
+
+    public event Action OnPauseQuitGame;
+    public event Action OnResumeGame;
+    public event Action? OnOpenAchievements;
+
+    private bool mShowOptions;
+
+    public bool TryCloseOptions()
+    {
+        if (!mShowOptions)
+            return false;
+
+        mShowOptions = false;
+        GameSettings.Save();
+        return true;
+    }
+
+    /// <summary>Draws the pause overlay and its buttons. Called once per frame while paused.</summary>
     public void Render()
     {
         var io = ImGui.GetIO();
@@ -42,56 +50,67 @@ public class PauseScreen
         ImGui.Begin("PauseGame", windowFlags);
 
         var windowSize = ImGui.GetWindowSize();
-        var contentWidth = 400f;
+        float s = UIHelper.UI_SCALE;
 
         var centerX = windowSize.X * 0.5f;
         var centerY = windowSize.Y * 0.5f;
 
-        // Title
-        var titleText = "Pause";
-        ImGui.PushFont(ImGuiController.fontLarge);
+        var titleText = mShowOptions ? "Options" : "Pause";
+        ImGui.PushFont(ImGuiController.FontLarge);
 
         var titleSize = ImGui.CalcTextSize(titleText);
-        ImGui.SetCursorPos(new Vector2(centerX - titleSize.X * 0.5f, centerY - 120f));
-        ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(0.2f, 0.8f, 0.2f, 1.0f));
+        float titleY = mShowOptions ? 30f * s : centerY - 120f * s;
+        ImGui.SetCursorPos(new Vector2(centerX - titleSize.X * 0.5f, titleY));
+        ImGui.PushStyleColor(ImGuiCol.Text, UITheme.Text);
         ImGui.Text(titleText);
         ImGui.PopStyleColor();
 
         ImGui.PopFont();
 
-        // Buttons — 3 stacked vertically, each buttonHeight + buttonSpacing apart from the last
-        var buttonWidth = 180f;
-        var buttonHeight = 40f;
-        var buttonSpacing = 12f;
-        var buttonX = centerX - buttonWidth * 0.5f;
-        var buttonY = centerY - 10f;
-
-        // Resume button
-        ImGui.SetCursorPos(new Vector2(buttonX, buttonY));
-        if (ImGui.Button("Resume Game", new Vector2(buttonWidth, buttonHeight)))
+        if (mShowOptions)
         {
-            Game.Instance.AudioManager.PlayAudio("Resources/Audio/UI/Click1.ogg", Game.Instance.AudioManager.SfxVol, false);
+            DrawOptionsPage(centerX, titleY + titleSize.Y + 20f * s, windowSize.Y);
+            ImGui.End();
+            ImGui.PopStyleColor();
+            return;
+        }
+
+        var buttonWidth = 180f * s;
+        var buttonHeight = 40f * s;
+        var buttonSpacing = 12f * s;
+        var buttonX = centerX - buttonWidth * 0.5f;
+        var buttonY = centerY - 10f * s;
+        var row = 0;
+
+        ImGui.SetCursorPos(new Vector2(buttonX, buttonY + (buttonHeight + buttonSpacing) * row++));
+        if (GuiTextures.Button("Resume Game", new Vector2(buttonWidth, buttonHeight)))
+        {
+            mGame.AudioManager.PlayAudio("Resources/Audio/UI/Click1.ogg", mGame.AudioManager.SfxVol, false);
             OnResumeGame?.Invoke();
         }
 
-        // Save Game button
-        ImGui.SetCursorPos(new Vector2(buttonX, buttonY + buttonHeight + buttonSpacing));
-        if (ImGui.Button("Save Game", new Vector2(buttonWidth, buttonHeight)))
+        ImGui.SetCursorPos(new Vector2(buttonX, buttonY + (buttonHeight + buttonSpacing) * row++));
+        if (GuiTextures.Button("Options", new Vector2(buttonWidth, buttonHeight)))
         {
-            Game.Instance.AudioManager.PlayAudio("Resources/Audio/UI/Click1.ogg", Game.Instance.AudioManager.SfxVol, false);
-            OnSaveGame?.Invoke();
+            mGame.AudioManager.PlayAudio("Resources/Audio/UI/Click1.ogg", mGame.AudioManager.SfxVol, false);
+            mShowOptions = true;
+        }
+        
+        ImGui.SetCursorPos(new Vector2(buttonX, buttonY + (buttonHeight + buttonSpacing) * row++));
+        if (GuiTextures.Button("Achievements", new Vector2(buttonWidth, buttonHeight)))
+        {
+            mGame.AudioManager.PlayAudio("Resources/Audio/UI/Click1.ogg", mGame.AudioManager.SfxVol, false);
+            OnOpenAchievements?.Invoke();
         }
 
-        // Quit button - styled red/destructive via pushed Button/Hovered/Active colors,
-        // popped together below (PopStyleColor(3)) once the button is drawn.
-        ImGui.SetCursorPos(new Vector2(buttonX, buttonY + (buttonHeight + buttonSpacing) * 2f));
+        ImGui.SetCursorPos(new Vector2(buttonX, buttonY + (buttonHeight + buttonSpacing) * row++));
         ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.8f, 0.2f, 0.2f, 1.0f));
         ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new Vector4(0.9f, 0.3f, 0.3f, 1.0f));
         ImGui.PushStyleColor(ImGuiCol.ButtonActive, new Vector4(0.7f, 0.1f, 0.1f, 1.0f));
 
-        if (ImGui.Button("Quit", new Vector2(buttonWidth, buttonHeight)))
+        if (GuiTextures.Button("Quit", new Vector2(buttonWidth, buttonHeight)))
         {
-            Game.Instance.AudioManager.PlayAudio("Resources/Audio/UI/Click1.ogg", Game.Instance.AudioManager.SfxVol, false);
+            mGame.AudioManager.PlayAudio("Resources/Audio/UI/Click1.ogg", mGame.AudioManager.SfxVol, false);
             OnPauseQuitGame?.Invoke();
         }
 
@@ -100,5 +119,27 @@ public class PauseScreen
         ImGui.End();
 
         ImGui.PopStyleColor();
+    }
+
+    private void DrawOptionsPage(float centerX, float top, float windowHeight)
+    {
+        float s = UIHelper.UI_SCALE;
+        float panelW = MathF.Min(560f * s, ImGui.GetWindowSize().X - 32f * s);
+        var backSize = new Vector2(180f * s, 40f * s);
+        float gap = 16f * s;
+        float height = OptionsPanel.HeightWithin(mGame, windowHeight - top - gap - backSize.Y - gap);
+        float x = centerX - panelW * 0.5f;
+
+        ImGui.SetCursorPos(new Vector2(x, top));
+        ImGui.BeginGroup();
+        OptionsPanel.Draw(mGame, panelW, height);
+        ImGui.EndGroup();
+
+        ImGui.SetCursorPos(new Vector2(centerX - backSize.X * 0.5f, top + height + gap));
+        if (GuiTextures.Button("Back", backSize))
+        {
+            mGame.AudioManager.PlayAudio("Resources/Audio/UI/Click1.ogg", mGame.AudioManager.SfxVol, false);
+            TryCloseOptions();
+        }
     }
 }

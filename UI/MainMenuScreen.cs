@@ -1,99 +1,70 @@
-// Main menu class, holds stuff related to rendering the main menu. | DA | 2/5/26
-// Updated to look better, include save selection, and support keybinding customisation.
-
 using ImGuiNET;
 using System;
 using System.Numerics;
 using Silk.NET.Input;
 using SilkKey = Silk.NET.Input.Key;
-using VoxelEngine.Core;
-using VoxelEngine.Saving;
+using DCI.Core;
+using DCI.Saving;
 
-namespace VoxelEngine.UI;
+namespace DCI.UI;
 
-/// <summary>
-/// Top-level main menu screen shown at boot and whenever the player returns to the menu.
-/// This partial class holds shared state (theme colors, layout constants, world-creation/
-/// keybinding buffers) and small drawing/input helpers used by the various sub-screens;
-/// each sub-screen's actual rendering lives in its own partial file
-/// (<c>MainMenuScreen.Title.cs</c>, <c>.WorldSelection.cs</c>, <c>.NewGame.cs</c>,
-/// <c>.Options.cs</c>, <c>.Keybindings.cs</c>). <see cref="Render"/> dispatches to the right
-/// sub-screen based on <see cref="mCurrentState"/>.
-/// </summary>
+/// <summary>Main menu; this part holds shared state and helpers, each sub screen draws in its own file.</summary>
 public partial class MainMenuScreen
 {
-    /// <summary>Which sub-screen of the main menu is currently active; drives the switch in <see cref="Render"/>.</summary>
+    /// <summary>Which sub screen is active; drives the switch in Render.</summary>
     private enum MainMenuState
     {
         Title,
         WorldSelection,
         NewGame,
         Options,
-        Keybindings
+        Keybindings,
+        Multiplayer,
+        TexturePacks
     }
 
-    // World size input is clamped/rounded to an even number within this range (see NewGame screen).
-    private const int MIN_WORLD_SIZE = 8;
-    private const int MAX_WORLD_SIZE = 4096;   
-    
-    private const int MIN_SCREEN_SCALING = 1;
-    private const int MAX_SCREEN_SCALING = 4;
 
-    // Layout - shared sizing constants so every sub-screen's buttons/panels line up consistently.
-    // Properties (not const/static readonly fields) so they track UIHelper.UI_SCALE live - the
-    // font size and ImGui's own frame padding scale with it (see ImGuiController.ApplyUiScale),
-    // so fixed pixel button/panel sizes would otherwise clip text or overlap at non-1x scale.
     private static float BUTTON_WIDTH => 220f * UIHelper.UI_SCALE;
     private static float BUTTON_HEIGHT => 42f * UIHelper.UI_SCALE;
     private static float BUTTON_SPACING => 8f * UIHelper.UI_SCALE;
     private static float ROUNDING => 6f * UIHelper.UI_SCALE;
     private static float PANEL_PAD => 20f * UIHelper.UI_SCALE;
 
-    // Colors - green theme
     private static readonly Vector4 ColBg = new(0.04f, 0.04f, 0.04f, 1f);
-    private static readonly Vector4 ColText = new(0.25f, 0.85f, 0.25f, 1f);
-    private static readonly Vector4 ColTextDim = new(0.18f, 0.5f, 0.18f, 1f);
-    private static readonly Vector4 ColTextMuted = new(0.4f, 0.4f, 0.4f, 1f);
-    private static readonly Vector4 ColPanel = new(0.08f, 0.10f, 0.08f, 1f);
-    private static readonly Vector4 ColPanelBorder = new(0.15f, 0.35f, 0.15f, 0.6f);
+    private static readonly Vector4 ColText = UITheme.Text;
+    private static readonly Vector4 ColTextDim = UITheme.TextDim;
+    private static readonly Vector4 ColTextMuted = UITheme.TextMuted;
+    private static readonly Vector4 ColCreative = new(0.85f, 0.75f, 0.25f, 1f);
+    private static readonly Vector4 ColPanel = UITheme.Panel;
+    private static readonly Vector4 ColPanelBorder = UITheme.PanelBorder;
 
-    // Green button
-    private static readonly Vector4 BtnGreen = new(0.12f, 0.42f, 0.12f, 1f);
-    private static readonly Vector4 BtnGreenHover = new(0.16f, 0.55f, 0.16f, 1f);
-    private static readonly Vector4 BtnGreenActive = new(0.08f, 0.35f, 0.08f, 1f);
+    private static readonly Vector4 BtnNormal = UITheme.Frame;
+    private static readonly Vector4 BtnNormalHover = UITheme.FrameHover;
+    private static readonly Vector4 BtnNormalActive = UITheme.FrameActive;
 
-    // Red button
     private static readonly Vector4 BtnRed = new(0.55f, 0.12f, 0.12f, 1f);
     private static readonly Vector4 BtnRedHover = new(0.70f, 0.18f, 0.18f, 1f);
     private static readonly Vector4 BtnRedActive = new(0.45f, 0.08f, 0.08f, 1f);
 
-    // Disabled
     private static readonly Vector4 BtnDisabled = new(0.18f, 0.18f, 0.18f, 1f);
     private static readonly Vector4 ColDisabledText = new(0.35f, 0.35f, 0.35f, 1f);
 
-    // Frames / widgets
-    private static readonly Vector4 ColFrame = new(0.10f, 0.14f, 0.10f, 1f);
-    private static readonly Vector4 ColFrameHover = new(0.14f, 0.22f, 0.14f, 1f);
-    private static readonly Vector4 ColFrameActive = new(0.10f, 0.30f, 0.10f, 1f);
-    private static readonly Vector4 ColSliderGrab = new(0.20f, 0.60f, 0.20f, 1f);
-    private static readonly Vector4 ColSliderGrabAct = new(0.25f, 0.75f, 0.25f, 1f);
-    private static readonly Vector4 ColCheck = new(0.20f, 0.65f, 0.20f, 1f);
-    private static readonly Vector4 ColHeader = new(0.12f, 0.30f, 0.12f, 0.6f);
-    private static readonly Vector4 ColHeaderHover = new(0.15f, 0.40f, 0.15f, 0.8f);
-    private static readonly Vector4 ColHeaderActive = new(0.10f, 0.50f, 0.10f, 1f);
-    private static readonly Vector4 ColScrollbar = new(0.06f, 0.08f, 0.06f, 1f);
-    private static readonly Vector4 ColScrollbarGrab = new(0.18f, 0.35f, 0.18f, 1f);
-    private static readonly Vector4 ColScrollbarHover = new(0.22f, 0.45f, 0.22f, 1f);
-    private static readonly Vector4 ColScrollbarAct = new(0.25f, 0.55f, 0.25f, 1f);
-    private static readonly Vector4 ColSeparator = new(0.15f, 0.30f, 0.15f, 0.4f);
+    private static readonly Vector4 ColFrame = UITheme.Frame;
+    private static readonly Vector4 ColFrameHover = UITheme.FrameHover;
+    private static readonly Vector4 ColFrameActive = UITheme.FrameActive;
+    private static readonly Vector4 ColSliderGrab = UITheme.SliderGrab;
+    private static readonly Vector4 ColSliderGrabAct = UITheme.SliderGrabActive;
+    private static readonly Vector4 ColCheck = UITheme.Accent;
+    private static readonly Vector4 ColHeader = UITheme.Header;
+    private static readonly Vector4 ColHeaderHover = UITheme.HeaderHover;
+    private static readonly Vector4 ColHeaderActive = UITheme.HeaderActive;
+    private static readonly Vector4 ColScrollbar = UITheme.Scrollbar;
+    private static readonly Vector4 ColScrollbarGrab = UITheme.ScrollbarGrab;
+    private static readonly Vector4 ColScrollbarHover = UITheme.ScrollbarHover;
+    private static readonly Vector4 ColScrollbarAct = UITheme.ScrollbarActive;
+    private static readonly Vector4 ColSeparator = UITheme.Separator;
 
-    // Display labels for world generation dropdowns in the New Game screen; index corresponds
-    // to the value stored in mWorldType/mWorldTheme, not a WorldGenSettings enum directly.
-    private static readonly string[] WorldTypes = ["Island", "Inland", "Floating", "Flat"];
-    private static readonly string[] WorldThemes = ["Normal", "Hell", "Paradise", "Woods"];
-
-    // Ordered list of (display label, action) pairs driving the Keybindings screen's rows;
-    // order here is the order they're rendered in, not declaration order in Keybindings.Action.
+    /// <summary>Render order for the Keybindings screen rows; not declaration order of Keybindings.Action.</summary>
     private static readonly (string Label, Keybindings.Action Binding)[] BindingDefs =
     [
         ("Move Forward", Keybindings.Action.MoveForward),
@@ -102,52 +73,53 @@ public partial class MainMenuScreen
         ("Move Right", Keybindings.Action.MoveRight),
         ("Jump", Keybindings.Action.Jump),
         ("Sprint", Keybindings.Action.Sprint),
-        ("Fly Down", Keybindings.Action.FlyDown),
+        ("Sneak", Keybindings.Action.Sneak),
         ("Toggle Fly", Keybindings.Action.ToggleFly),
         ("Inventory", Keybindings.Action.Inventory),
         ("Drop Item", Keybindings.Action.DropItem),
         ("Wireframe", Keybindings.Action.Wireframe),
         ("Reset Position", Keybindings.Action.ResetPosition),
         ("Toggle Cursor", Keybindings.Action.ToggleCursor),
-        ("Screenshot", Keybindings.Action.Screenshot),
+        ("Hide UI", Keybindings.Action.HideUi),
+        ("Screenshot", Keybindings.Action.CameraScreenshot),
+        ("Isometric Map", Keybindings.Action.IsometricMap),
         ("Render Dist Up", Keybindings.Action.RenderDistUp),
         ("Render Dist Down", Keybindings.Action.RenderDistDown),
     ];
 
-    // New Game form state (indices into WorldTypes/WorldThemes for the two int fields).
-    private int mWorldSize = 64;
-    private int mWorldType = 0;
-    private int mWorldTheme = 0;
-    // Options screen slider state (0-100), mirrored into AudioManager on change.
-    private int mVolSfx = 85;
-    private int mVolMusic = 25;
-    private int mScreenScale = 2;
+    internal int SfxVolume => GameSettings.SfxVolume;
+    internal int MusicVolume => GameSettings.MusicVolume;
     private bool mIsCreative = false;
-    private bool mAsciiEnabled = false;
+    private Difficulty mNewWorldDifficulty = Difficulty.Normal;
 
     private MainMenuState mCurrentState;
 
-    /// <summary>Raised when the player quits from the title screen; Game.cs closes the application.</summary>
     public event Action OnTitleQuitGame = null!;
-    /// <summary>
-    /// Raised when the New Game / world-load flow finishes and gameplay should start.
-    /// Parameters, in order: world size, SFX volume, music volume, world type index
-    /// (into <see cref="WorldTypes"/>), world theme index (into <see cref="WorldThemes"/>),
-    /// and whether creative mode is enabled. Game.cs wires this up to actually build/load
-    /// the World and switch GameState to Playing.
-    /// </summary>
-    public event Action<int, int, int, int, int, bool> OnStartGame = null!;
+    public event Action<int, int, bool> OnStartGame = null!;
 
-    // Random flavor text shown under the title, Minecraft-style; one is picked per menu visit.
+    public event Action<string>? OnJoinServer;
+    private readonly byte[] mServerAddressBuffer = new byte[128];
+    private readonly byte[] mUsernameBuffer = new byte[32];
+    private List<string> mRecentServers = new();
+
+    /// <summary>The server rejects duplicate names, so two clients on one LAN must not both send the default</summary>
+    internal string PlayerName
+    {
+        get
+        {
+            string name = GetStringFromBuffer(mUsernameBuffer).Trim();
+            return name.Length > 0 ? name : "Player";
+        }
+    }
+
     private List<string> mSplashText = new()
     {
         "Try not to crash!",
         "Pigs scare me",
         "Don't forget to eat your vegetables",
         "Hi Dillon",
-        "Also try DuncanCraft 2000!",
-        "Microsoft don't sue",
-        "Minecraft but worse",
+        "Also try Volicar!",
+        "Blocks all the way down",
         "New and original game",
         "Spong",
         "Hire me",
@@ -156,12 +128,12 @@ public partial class MainMenuScreen
         "Star the GitHub repo",
         "Also try Project Soup!",
         "DA_RL on steam soon",
+        "Play DA_RL",
         "Thanks ARoachIFoundOnMyPillow for textures!",
         "Thanks TheQuantumBlaze for textures!",
         "Will it ever leave Alpha? Maybe",
         "Watch out for bugs!",
-        "No cows",
-        "Rip other DuncanCraft projects",
+        "Rip other Downward Ascent projects",
         "All the animals move at the same time",
         "It's a feature not a bug",
         "I have no idea what I'm doing"
@@ -170,31 +142,33 @@ public partial class MainMenuScreen
     private string mCurrentSplash;
 
     private int mSelectedWorld = -1;
-    private bool mWorldsLoaded = false;
+    private bool mAreWorldsLoaded = false;
     private bool mShowDeleteConfirm = false;
+    private bool mShowRename;
+    private readonly byte[] mRenameBuffer = new byte[256];
     private readonly byte[] mWorldNameBuffer = new byte[256];
+    private readonly byte[] mSeedBuffer = new byte[64];
     private List<WorldSaveData> mAvailableWorlds = new();
 
-    // Index into BindingDefs currently waiting for a key press on the Keybindings screen;
-    // -1 means no rebind is in progress.
     private int mRebindingIndex = -1;
 
-    public MainMenuScreen()
+    private readonly Game mGame;
+
+    public MainMenuScreen(Game game)
     {
-        mCurrentSplash = mSplashText[Game.Instance.GameRandom.Next(0, mSplashText.Count)];
+        mGame = game;
+        mCurrentSplash = mSplashText[mGame.GameRandom.Next(0, mSplashText.Count)];
         mCurrentState = MainMenuState.Title;
         SetInputBuffer(mWorldNameBuffer, "New World");
     }
 
-    /// <summary>
-    /// Draws the fullscreen menu window and dispatches to whichever sub-screen is active,
-    /// wrapped in the shared green theme (<see cref="PushTheme"/>/<see cref="PopTheme"/>).
-    /// Called once per frame while GameState.MainMenu is active.
-    /// </summary>
+    /// <summary>Draws the full screen menu window and the active sub screen.</summary>
     public void Render()
     {
         var io = ImGui.GetIO();
         var displaySize = io.DisplaySize;
+
+        MenuBackground.Draw(inWorld: false);
 
         ImGui.SetNextWindowPos(Vector2.Zero);
         ImGui.SetNextWindowSize(displaySize);
@@ -227,6 +201,12 @@ public partial class MainMenuScreen
             case MainMenuState.Keybindings:
                 RenderKeybindingsScreen(windowFlags);
                 break;
+            case MainMenuState.TexturePacks:
+                RenderTexturePacksScreen(windowFlags);
+                break;
+            case MainMenuState.Multiplayer:
+                RenderMultiplayerScreen(windowFlags);
+                break;
             default:
                 throw new ArgumentOutOfRangeException();
         }
@@ -234,32 +214,26 @@ public partial class MainMenuScreen
         PopTheme();
     }
 
-    // Helpers
-
-    /// <summary>Resets menu state back to the Title screen, e.g. after returning from a died/quit game. Also re-rolls the splash text.</summary>
     public void ResetToTitle()
     {
         mCurrentState = MainMenuState.Title;
         mSelectedWorld = -1;
-        mWorldsLoaded = false;
+        mAreWorldsLoaded = false;
         mShowDeleteConfirm = false;
-        mCurrentSplash = mSplashText[Game.Instance.GameRandom.Next(0, mSplashText.Count)];
+        mCurrentSplash = mSplashText[mGame.GameRandom.Next(0, mSplashText.Count)];
+        mLogo?.Replay();
     }
 
-    /// <summary>Re-scans the saves directory for available worlds; called when entering World Selection.</summary>
     public void RefreshWorldList()
     {
         mAvailableWorlds = Serialization.GetAllWorlds();
     }
 
-    // Plays the standard UI click SFX at the current SFX volume setting; used by nearly every button.
     private void ClickSound()
     {
-        Game.Instance.AudioManager.PlayAudio("Resources/Audio/UI/Click1.ogg", mVolSfx);
+        mGame.AudioManager.PlayAudio("Resources/Audio/UI/Click1.ogg", GameSettings.SfxVolume);
     }
 
-    // Maps a Silk.NET key to a short display string for the Keybindings screen; falls back to
-    // the enum's ToString() for keys that don't need a friendlier label.
     private string KeyName(SilkKey key) => key switch
     {
         SilkKey.ShiftLeft => "L Shift",
@@ -277,13 +251,9 @@ public partial class MainMenuScreen
         _ => key.ToString()
     };
 
-    // Drawing helpers
-
-    // Draws a large, centered, green title at a fixed Y near the top of the window - used at
-    // the top of every sub-screen for a consistent look.
     private void DrawTitle(string text, float cx)
     {
-        ImGui.PushFont(ImGuiController.fontLarge);
+        ImGui.PushFont(ImGuiController.FontLarge);
         var size = ImGui.CalcTextSize(text);
         ImGui.SetCursorPos(new Vector2(cx - size.X * 0.5f, 30f));
         ImGui.PushStyleColor(ImGuiCol.Text, ColText);
@@ -292,9 +262,6 @@ public partial class MainMenuScreen
         ImGui.PopFont();
     }
 
-    // Draws a rounded, bordered background panel directly via the window's draw list (rather
-    // than a child window) so form fields can be freely positioned with SetCursorPos on top of it.
-    // Coordinates are window-local; converted to absolute screen space via the window's position.
     private void DrawPanel(float x, float y, float w, float h)
     {
         var drawList = ImGui.GetWindowDrawList();
@@ -306,15 +273,11 @@ public partial class MainMenuScreen
         drawList.AddRect(min, max, ImGui.ColorConvertFloat4ToU32(ColPanelBorder), ROUNDING, ImDrawFlags.None, 1f);
     }
 
-    // Button style helpers
-    // These push/pop matched sets of ImGui style colors around Button() calls so different
-    // buttons (confirm vs destructive vs disabled) get distinct look without a full ImGui theme.
-
-    private void PushGreenBtn()
+    private void PushNormalBtn()
     {
-        ImGui.PushStyleColor(ImGuiCol.Button, BtnGreen);
-        ImGui.PushStyleColor(ImGuiCol.ButtonHovered, BtnGreenHover);
-        ImGui.PushStyleColor(ImGuiCol.ButtonActive, BtnGreenActive);
+        ImGui.PushStyleColor(ImGuiCol.Button, BtnNormal);
+        ImGui.PushStyleColor(ImGuiCol.ButtonHovered, BtnNormalHover);
+        ImGui.PushStyleColor(ImGuiCol.ButtonActive, BtnNormalActive);
     }
 
     private void PushRedBtn()
@@ -324,22 +287,24 @@ public partial class MainMenuScreen
         ImGui.PushStyleColor(ImGuiCol.ButtonActive, BtnRedActive);
     }
 
-    // Pops the 3 colors pushed by PushGreenBtn/PushRedBtn. Caller must match push/pop calls -
-    // mismatches here corrupt ImGui's style stack for the rest of the frame.
+    /// <summary>Pops a button style; must match its push or ImGui's style stack breaks for the frame</summary>
     private void PopBtn()
     {
         ImGui.PopStyleColor(3);
     }
 
-    // Like PushGreenBtn/PushRedBtn but greys the button out and disables its text color when
-    // `enabled` is false (visual only - callers are still responsible for skipping the click
-    // logic themselves; ImGui doesn't disable input here).
     private void PushDisableableBtn(bool enabled, bool red)
     {
         if (enabled)
         {
-            if (red) PushRedBtn();
-            else PushGreenBtn();
+            if (red)
+            {
+                PushRedBtn();
+            }
+            else
+            {
+                PushNormalBtn();
+            }
         }
         else
         {
@@ -350,21 +315,17 @@ public partial class MainMenuScreen
         }
     }
 
-    // Pops the colors pushed by PushDisableableBtn; count differs (3 vs 4) depending on whether
-    // the disabled branch pushed the extra Text color, so `enabled` must match the paired push call.
+    /// <summary>Count differs (3 vs 4) since the disabled branch pushes an extra Text color; `enabled` must match the paired push</summary>
     private void PopDisableableBtn(bool enabled, bool _)
     {
         ImGui.PopStyleColor(enabled ? 3 : 4);
     }
 
-    // Theme
-
-    // Pushes the entire green-themed ImGui color/style-var palette used across all main menu
-    // sub-screens. Must be paired 1:1 with PopTheme (which pops the exact same counts) -
-    // called once per Render() around the sub-screen dispatch switch.
+    /// <summary>Must be paired 1:1 with PopTheme (same counts)</summary>
     private void PushTheme()
     {
-        ImGui.PushStyleColor(ImGuiCol.WindowBg, ColBg);
+        // Transparent so MenuBackground's dirt shows through the full screen windows
+        ImGui.PushStyleColor(ImGuiCol.WindowBg, Vector4.Zero);
         ImGui.PushStyleColor(ImGuiCol.ChildBg, new Vector4(0, 0, 0, 0));
         ImGui.PushStyleColor(ImGuiCol.Border, ColPanelBorder);
 
@@ -401,21 +362,15 @@ public partial class MainMenuScreen
         ImGui.PushStyleVar(ImGuiStyleVar.FramePadding, new Vector2(8, 6));
     }
 
-    // Counts (7 style vars, 19 colors) must exactly match the number of PushStyleVar/
-    // PushStyleColor calls in PushTheme, or ImGui's internal style stack will desync and
-    // corrupt styling for every screen rendered afterward this frame.
+    /// <summary>Counts must exactly match PushTheme's Push calls or ImGui's style stack desyncs for the rest of the frame</summary>
     private void PopTheme()
     {
         ImGui.PopStyleVar(7);
         ImGui.PopStyleColor(19);
     }
 
-    // Input buffer helpers
-    // ImGui.InputText requires a raw fixed-size byte buffer (null-terminated UTF-8) rather than
-    // a managed string, so these helpers convert to/from that representation.
+    /// <summary>ImGui.InputText needs a fixed size, null terminated UTF8 buffer</summary>
 
-    // Fills `buffer` with the UTF-8 bytes of `value`, zero-clearing first so any leftover bytes
-    // from a previous longer string don't corrupt the null-terminated read.
     private void SetInputBuffer(byte[] buffer, string value)
     {
         Array.Clear(buffer, 0, buffer.Length);
@@ -428,8 +383,6 @@ public partial class MainMenuScreen
         Array.Clear(buffer, 0, buffer.Length);
     }
 
-    // Reads the buffer back out as a managed string, stopping at the first null byte
-    // (or using the whole buffer if ImGui filled it completely with no terminator).
     private string GetStringFromBuffer(byte[] buffer)
     {
         int length = Array.IndexOf(buffer, (byte)0);

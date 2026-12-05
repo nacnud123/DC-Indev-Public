@@ -1,30 +1,21 @@
-// Main class for the creative mode inventory. Two-tab block/item picker using ImGui image buttons. | DA | 3/8/26
-
 using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using ImGuiNET;
-using VoxelEngine.Core;
-using VoxelEngine.Items;
-using VoxelEngine.Rendering;
-using VoxelEngine.Terrain;
-using VoxelEngine.Terrain.Blocks;
+using DCI.Core;
+using DCI.Items;
+using DCI.Rendering;
 
-namespace VoxelEngine.UI;
+namespace DCI.UI;
 
-/// <summary>
-/// Creative-mode item picker: a tabbed grid of every block/item flagged as selectable,
-/// clicking one puts it directly in the player's hand/hotbar (no crafting or inventory
-/// slots involved - creative mode has unlimited items). Uses ImGui image buttons rather
-/// than the custom slot-drawing used by <see cref="InventoryScreenBase"/>.
-/// </summary>
-public class CreativeInventoryScreen
+/// <summary>Creative item picker: a tabbed grid of blocks and items that go straight into the hotbar.</summary>
+public class CreativeInventoryScreen : IGameScreen
 {
     private const int BUTTONS_PER_ROW = 9;
     private const float BUTTON_SIZE = 64.0f;
-    private readonly Vector2 KWindowPadding = new(50, 80);
-    private readonly Vector2 KContentPadding = new(20, 30);
+    private readonly Vector2 mWindowPadding = new(50, 80);
+    private readonly Vector2 mContentPadding = new(20, 30);
 
     private const ImGuiWindowFlags K_WINDOW_FLAGS =
         ImGuiWindowFlags.NoTitleBar |
@@ -34,29 +25,41 @@ public class CreativeInventoryScreen
         ImGuiWindowFlags.NoBringToFrontOnFocus |
         ImGuiWindowFlags.NoFocusOnAppearing;
 
-    private readonly List<Block> mSelectableBlocks;
+    private readonly List<CreativeBlockEntry> mSelectableBlocks;
     private readonly List<(ItemType Type, Item Item)> mSelectableItems;
     private readonly BlockIconRenderer mIconRenderer;
     private readonly Texture mItemTexture;
 
-    public CreativeInventoryScreen(BlockIconRenderer iconRenderer, Texture itemTexture)
+    private readonly Game mGame;
+
+    private readonly CreativeInventoryTab mInventoryTab;
+    private bool mWasOnInventoryTab;
+
+    public CreativeInventoryScreen(Game game, BlockIconRenderer iconRenderer, Texture itemTexture)
     {
+        mGame = game;
         mIconRenderer = iconRenderer;
         mItemTexture = itemTexture;
 
-        mSelectableBlocks = BlockRegistry.GetAll().Where(b => b.ShowInInventory).ToList();
+        mSelectableBlocks = CreativeBlockEntries.BuildAll();
 
         mSelectableItems = ItemRegistry.GetAll().ToList();
+
+        mInventoryTab = new CreativeInventoryTab(game, iconRenderer, itemTexture);
     }
 
-    public void OnClose() { }
+    public void OnClose()
+    {
+        mInventoryTab.OnClose();
+        mWasOnInventoryTab = false;
+    }
 
     public void Render()
     {
         var displaySize = ImGui.GetIO().DisplaySize;
 
-        ImGui.SetNextWindowPos(KWindowPadding);
-        ImGui.SetNextWindowSize(displaySize - KWindowPadding * 2);
+        ImGui.SetNextWindowPos(mWindowPadding);
+        ImGui.SetNextWindowSize(displaySize - mWindowPadding * 2);
         ImGui.Begin("Creative Inventory", K_WINDOW_FLAGS);
 
         if (ImGui.BeginTabBar("##creative_tabs"))
@@ -73,20 +76,30 @@ public class CreativeInventoryScreen
                 ImGui.EndTabItem();
             }
 
+            bool onInventoryTab = ImGui.BeginTabItem("Inventory");
+            if (onInventoryTab)
+            {
+                mInventoryTab.Render();
+                ImGui.EndTabItem();
+            }
+            else if (mWasOnInventoryTab)
+            {
+                mInventoryTab.OnHidden();
+            }
+
+            mWasOnInventoryTab = onInventoryTab;
+
             ImGui.EndTabBar();
         }
 
         ImGui.End();
     }
 
-    // Renders a centered grid of image buttons, calling renderButton(index) for each slot.
-    // Row width is computed per-row (not just per-grid) so the last, possibly-partial
-    // row is still centered on its own rather than left-aligned under a full grid.
     private void RenderButtonGrid(int count, Action<int> renderButton)
     {
-        ImGui.Dummy(new Vector2(0, KContentPadding.Y));
+        ImGui.Dummy(new Vector2(0, mContentPadding.Y));
 
-        float contentWidth = ImGui.GetContentRegionAvail().X - KContentPadding.X * 2;
+        float contentWidth = ImGui.GetContentRegionAvail().X - mContentPadding.X * 2;
         float itemSpacing = ImGui.GetStyle().ItemSpacing.X;
         int numRows = (int)Math.Ceiling((double)count / BUTTONS_PER_ROW);
 
@@ -98,28 +111,30 @@ public class CreativeInventoryScreen
 
             float rowWidth = inRow * BUTTON_SIZE + (inRow - 1) * itemSpacing;
             float centerOffset = Math.Max(0, (contentWidth - rowWidth) * 0.5f);
-            ImGui.SetCursorPosX(ImGui.GetCursorPosX() + KContentPadding.X + centerOffset);
+            ImGui.SetCursorPosX(ImGui.GetCursorPosX() + mContentPadding.X + centerOffset);
 
             for (int i = start; i < end; i++)
             {
                 if (i > start) 
+                {
                     ImGui.SameLine();
+                }
 
                 renderButton(i);
             }
         }
 
-        ImGui.Dummy(new Vector2(0, KContentPadding.Y));
+        ImGui.Dummy(new Vector2(0, mContentPadding.Y));
     }
 
-    private void RenderBlockButton(int index, Block block)
+    private void RenderBlockButton(int index, CreativeBlockEntry entry)
     {
-        var player = Game.Instance.GetPlayer;
-        var iconPtr = mIconRenderer.GetIcon(block.Type);
+        var player = mGame.GetPlayer;
+        var iconPtr = mIconRenderer.GetIcon(entry.Block.Type, entry.Metadata);
 
         ImGui.PushID($"b_{index}");
 
-        if (player.SelectedBlock == block.Type)
+        if (player.SelectedBlock == entry.Block.Type && player.SelectedMetadata == entry.Metadata)
         {
             var drawList = ImGui.GetWindowDrawList();
             var pos = ImGui.GetCursorScreenPos() + new Vector2(3, 2);
@@ -127,15 +142,16 @@ public class CreativeInventoryScreen
             drawList.AddRect(pos - Vector2.One * 2, pos + new Vector2(BUTTON_SIZE + 4, BUTTON_SIZE + 4), yellow, 0, 0, 3f);
         }
 
-        bool clicked = ImGui.ImageButton($"block_{block.Type}", iconPtr, new Vector2(BUTTON_SIZE, BUTTON_SIZE), Vector2.Zero, Vector2.One, new Vector4(0, 0, 0, 0), new Vector4(1, 1, 1, 1));
+        bool clicked = ImGui.ImageButton($"block_{entry.Block.Type}", iconPtr, new Vector2(BUTTON_SIZE, BUTTON_SIZE), Vector2.Zero, Vector2.One, new Vector4(0, 0, 0, 0), new Vector4(1, 1, 1, 1));
 
-        RenderTooltip(block.Name);
+        RenderTooltip(entry.Label);
 
         if (clicked)
         {
-            player.SelectedBlock = block.Type;
-            Game.Instance.Hotbar?.SetBlockInCurrentSlot(block.Type);
-            Game.Instance.CloseInventory();
+            player.SelectedBlock = entry.Block.Type;
+            player.SelectedMetadata = entry.Metadata;
+            mGame.Hotbar?.SetBlockInCurrentSlot(entry.Block.Type, entry.Metadata);
+            mGame.CloseContainer();
         }
 
         ImGui.PopID();
@@ -144,25 +160,26 @@ public class CreativeInventoryScreen
     private void RenderItemButton(int index, ItemType type, Item item)
     {
         var uv = item.ItemCoords;
-        // Flip V: atlas coords are top-left origin but ImGui image UVs expect
-        // bottom-left-origin sampling here, so swap TopLeft.Y/BottomRight.Y.
+        // Flip V: atlas coordinates start top left, ImGui image UVs bottom left
         var uv0 = new Vector2(uv.TopLeft.X, uv.BottomRight.Y);
         var uv1 = new Vector2(uv.BottomRight.X, uv.TopLeft.Y);
 
         ImGui.PushID($"i_{index}");
 
-        bool clicked = ImGui.ImageButton($"item_{type}", new IntPtr(mItemTexture.Handle), new Vector2(BUTTON_SIZE, BUTTON_SIZE), uv0, uv1, new Vector4(0, 0, 0, 0), new Vector4(1, 1, 1, 1));
+        bool clicked = ImGui.ImageButton($"item_{type}", new IntPtr(mItemTexture.Handle), new Vector2(BUTTON_SIZE, BUTTON_SIZE), uv0, uv1, new Vector4(0, 0, 0, 0), new Vector4(item.IconTint, 1f));
 
         RenderTooltip(item.Name);
 
         if (clicked)
         {
-            var hotbar = Game.Instance.Hotbar;
+            var hotbar = mGame.Hotbar;
 
             if (hotbar != null)
+            {
                 hotbar.SetItemInSlot(hotbar.SelectedSlotIndex, type);
+            }
 
-            Game.Instance.CloseInventory();
+            mGame.CloseContainer();
         }
 
         ImGui.PopID();

@@ -1,0 +1,3 @@
+Name=Template Pack
+Author=
+Description=Change this line to describe your pack

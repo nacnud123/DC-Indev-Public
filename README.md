@@ -1,29 +1,36 @@
 # DC Indev
 
-DC Indev is a Minecraft-inspired voxel engine built from scratch in C# using OpenTK. It features procedural terrain with caves and trees, entity AI, lighting, particles, and a full block inventory. This was created as an exploration of building a voxel game with no game engine. Here you will find the latest build of the game along with the source code. The goal of this project was to make it a gameplay and feature clone of Minecraft Indev 20100223.
+DC Indev is a Minecraft-inspired voxel engine built from scratch in C# using Silk.net. It features infinite procedural terrain with caves and trees, entity AI, lighting, particles, redstone, the Nether and multiplayer. This was created as an exploration of building a voxel game with no game engine. Here you will find the latest build of the game along with the source code. The goal of this project was to make it a gameplay and feature clone of Minecraft Beta 1.7.3.
 
 ## Features
 
-- Procedural world generation with mountains, caves, trees, and vegetation
+- Infinite procedural world generation with biomes, mountains, caves, trees, and vegetation
+- The Nether and Nether portals
+- Voltite (redstone), pistons, dispensers and note blocks
+- Minecarts, rails and boats
 - Chunk-based rendering with frustum culling
 - Sunlight and block light propagation
-- 28+ block types including ores, plants, and decoratives
-- Pig and Sheep entities with A* pathfinding and wandering AI
-- Hostile mob AI with A* pathfinding and attacks
+- 100+ block types including ores, plants, and decoratives
+- Pig, Sheep, Cow, Chicken, Wolf and Squid entities with A* pathfinding and wandering AI
+- Zombie, Skeleton, Spider, Slime, Ghast, Zombie Pigman and Stalker hostile mobs
 - Block breaking/placing with particle effects
 - Smoke particles
 - ImGui-based UI with main menu, pause screen, and inventory
 - Fly mode and survival mode
-- Configurable world size
-- Day night cycle
-- Structures
-- Water
-- Crafting
-- Survival mechanics
-- Paintings  
-- Remappable controls  
 - Creative mode
-- ASCII Shader
+- Day night cycle
+- Weather
+- Structures and dungeons
+- Water and lava
+- Crafting and smelting
+- Survival mechanics
+- Armor
+- Paintings
+- Achievements
+- Multiplayer and a dedicated server
+- Texture packs
+- Remappable controls
+- Post-processing shaders (ASCII, CRT, PSX, Game Boy, VHS, Dither, Outline)
 
 
 ## Default Controls
@@ -31,18 +38,30 @@ DC Indev is a Minecraft-inspired voxel engine built from scratch in C# using Ope
 W A S D - Move around  
 Left click - Break block  
 Right click - Place block  
+Middle click - Pick block  
 Scroll wheel - Change selected block  
 1 - 0 - Also change selected block  
 Space - Jump  
+Left Ctrl - Sprint  
+Left Shift - Sneak  
 E - Toggle Inventory  
-F - Toggle fly mode / instant break mode  
+Q - Drop item  
+F - Toggle fly mode  
 X - Toggle wireframe mode  
-I - Toggle inventory  
+R - Reset position  
+T - Chat (multiplayer)  
+Tab - Toggle cursor / Player list (multiplayer)  
 Esc - Pause / Exit inventory  
-F7 - Take screenshot
+F1 - Hide UI  
+F2 - Take screenshot  
+F3 - Debug screen  
+F5 - Change camera view  
+F7 - Take isometric map screenshot  
++/- - Change render distance
 
-## The End
-With the release of version 1.0R I feel that DC Indev is a finished project, I may still update it to fix bugs but for now the project is done! If you do find a bug or an error, please report it as an issue. Thanks for playing!
+### Disclaimer
+
+Multiplayer is still in active development, so expect a few bugs here and there. If you find one, please report it as an issue. I wouldn't play it with people you don't trust, that's not to say that it is not secure but you never know what I forgot. Thanks!
 
 <img width="1903" height="993" alt="InGame1" src="https://github.com/user-attachments/assets/da563935-31e0-4fad-b96b-e5aa19f38132" />
 <img width="1903" height="993" alt="InGame7" src="https://github.com/user-attachments/assets/6dcecc39-1031-41dd-93d7-cb1d3d16c906" />
