@@ -69,4 +69,8 @@ Multiplayer is still in active development, so expect a few bugs here and there.
 <img width="1919" height="1007" alt="Screenshot_20260305_102001" src="https://github.com/user-attachments/assets/43ce6c4d-b311-4690-a367-bb0a311539f2" />
 <img width="1919" height="1003" alt="Screenshot_20260305_102037" src="https://github.com/user-attachments/assets/ff3d67b0-ceaa-4977-8226-d9efa2136ab1" />
 <img width="2050" height="1166" alt="Screenshot_20260609_120047" src="https://github.com/user-attachments/assets/0ccce551-6ecb-4f65-9c23-336239697c34" />
+<img width="1920" height="1006" alt="screenshot_2026-12-05_14 02 31" src="https://github.com/user-attachments/assets/9f4a87d1-bb46-4dd1-8a59-b4300367fcec" />
+<img width="1920" height="1006" alt="screenshot_2026-12-05_14 04 15" src="https://github.com/user-attachments/assets/3880ba30-3c09-42b2-ab56-7639f707cecb" />
+<img width="1920" height="1006" alt="screenshot_2026-12-05_14 04 43" src="https://github.com/user-attachments/assets/30905c7e-1b86-4098-850a-e30422b45821" />
+
 
